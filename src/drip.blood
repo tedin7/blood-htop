@@ -1,0 +1,83 @@
+/// Blood that runs down over the screen. The text under it stays readable, and the program keeps working.
+namespace htop
+
+const FRESH: u32 = 0xc4121f
+const DRIED: u32 = 0x6b0a12
+const OVER: u32 = 0xffece8
+/// Time between two pictures while it runs, in nanoseconds.
+const DRIP_FRAME_NS: u64 = 66_000_000
+
+@derive(Copy)
+pub struct Drip {
+    /// Whether new blood comes. When it stops, what is on the screen still runs off.
+    pouring: bool = false
+    running: bool = false
+    /// Milliseconds since it began, and when it was stopped.
+    at: u64 = 0
+    stop: u64 = 0
+    since: u64 = 0
+}
+
+/// Follows the clock, in milliseconds.
+pub fn Drip.tick(mut d: Drip, now: u64) {
+    if d.pouring && !d.running { d.running = true; d.since = now }
+    d.at = less(now, d.since)
+    if d.pouring { d.stop = d.at }
+}
+
+@overflow(wrap)
+fn scatter(n: u64) -> u64 {
+    let x = (n + 1) * 0x9e37_79b9_7f4a_7c15
+    x = (x ^ (x >> 30)) * 0xbf58_476d_1ce4_e5b9
+    x ^ (x >> 29)
+}
+
+/// The run in column `x` of a window `h` rows high: where it ends below and how long it is, in eighths of a row.
+pub fn run_at(d: Drip, x: u64, h: u64) -> Option<(u64, u64)> {
+    // Three columns make one run: the middle leads, the sides follow, thinner and shorter.
+    let seed = scatter(x / 3)
+    let side = x % 3 != 1
+    if side && (seed >> (40 + x % 3)) & 1 == 0 { return .None }
+    let speed = 40 + seed % 72
+    let length = 32 + (seed >> 8) % (h * 4 + 1)
+    let period = (h * 8 + length) * 1000 / speed + 400 + (seed >> 20) % 2600
+    let phase = (seed >> 32) % 2400
+    if d.at < phase { return .None }
+    let start = phase + (d.at - phase) / period * period
+    if start > d.stop { return .None }
+    let head = (d.at - start) * speed / 1000
+    if !side { return .Some((head, length)) }
+    let lag = 10 + (seed >> (44 + x % 3 * 3)) % 24
+    if head <= lag { .None } else { .Some((head - lag, less(length, lag * 2) + 4)) }
+}
+
+fn under(c: terminal.Color, fallback: u32) -> u32 {
+    if c is .Rgb { r, g, b } { (r.to_u32() << 16) | (g.to_u32() << 8) | b.to_u32() } else { fallback }
+}
+
+/// Paints the blood over what is drawn, and notes when the last of it is gone.
+fn draw_drip(mut g: terminal.Grid, mut d: Drip, look: Palette) {
+    if !d.running { return }
+    let any = false
+    for x in 0..g.cols {
+        let .Some((head, length)) = run_at(d, x, g.rows) else { continue }
+        let first = less(head, length) / 8
+        for y in first..std.num.min<u64>(head / 8 + 1, g.rows) {
+            any = true
+            let st = terminal.cell_style(g, x, y)
+            let back = under(st.bg, look.back)
+            let depth = head - y * 8
+            // Bright where it runs, darker behind, and the end of the trail fades.
+            let trail = less(y * 8 + 8, less(head, length))
+            let red = mix(FRESH, DRIED, std.num.min<u64>(depth * 1000 / length, 1000))
+            let color = if trail < 40 { mix(back, red, 300 + trail * 700 / 40) } else { red }
+            if depth < 8 {
+                if depth > 0 { terminal.put_eighth_v(mut g, x, y, (8 - depth).to_u8(), ink(back, color)) }
+            } else if terminal.cell_width(g, x, y) == 1 {
+                let text = terminal.cell_text(g, x, y)
+                let _ = terminal.put_str(mut g, x, y, if text.is_empty() { " " } else { text }, terminal.style_full(rgb(OVER), rgb(color), st.attr))
+            }
+        }
+    }
+    if !d.pouring && !any { d.running = false }
+}

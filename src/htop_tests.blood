@@ -299,6 +299,29 @@ test "look: L changes it, and options choose it" {
     assert load_text(954_204) == "14.56" && load_text(0) == "0.00" && load_text(65_536 + 3_277) == "1.05"
 }
 
+test "blood: it runs down, and off when stopped" {
+    let s = State {}
+    let _ = s.key('B', 0)
+    s.drip.tick(5000)
+    assert s.drip.running && s.drip.at == 0
+    s.drip.tick(9000)
+    let wet: u64 = 0
+    for x in 0..90u64 {
+        let .Some((head, length)) = run_at(s.drip, x, 30) else { continue }
+        wet += 1
+        assert length > 0
+        let later = Drip { pouring: true, running: true, at: s.drip.at + 1, stop: s.drip.at + 1 }
+        if run_at(later, x, 30) is .Some((next, _)) { assert next >= head || next == 0 }
+    }
+    assert wet > 20
+    let _ = s.key('B', 0)
+    s.drip.tick(65_000)
+    assert s.drip.stop == 4000
+    let g = terminal.new_grid(40, 12)
+    draw(mut g, mut s)
+    assert !s.drip.running
+}
+
 test "options" {
     let o = parse_options(["-d", "2", "--tree", "-s", "MEM", "-u", "root", "--once", "100x30", "--demo"])?
     assert o.delay_ms == 2000 && o.tree && o.sort == .Mem && o.user == "root" && o.once && o.cols == 100 && o.rows == 30 && o.demo

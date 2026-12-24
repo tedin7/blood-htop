@@ -13,6 +13,10 @@ An interactive process viewer for Linux, in the spirit of `htop`, written in [Bl
 
 ![The light look](docs/light.png)
 
+- It is written in Blood, so `B` lets some run down the screen. The table stays readable and keeps working.
+
+![Blood running down the screen](docs/blood.png)
+
 - It adapts to the window. In a small one it looks like this:
 
 ![A small window](docs/small.png)
@@ -49,6 +53,7 @@ blood build htop.main --release -o ./htop
 | `Enter` | details |
 | `z` | pause |
 | `L` | light or dark |
+| `B` | let blood run down the screen, again to stop |
 | `?` | help |
 | `q` | quit |
 
@@ -64,6 +69,7 @@ The function keys of `htop` for these actions work as well: F1, F3 to F10.
 -f, --filter TEXT       only processes that match TEXT
     --root DIR          read DIR/proc, DIR/sys and DIR/etc instead of this system's
     --light, --dark     the look; otherwise it follows the terminal
+    --blood             let blood run down the screen
     --once [COLSxROWS]  print one frame and exit
     --demo              show an invented machine
 ```

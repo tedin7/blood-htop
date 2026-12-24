@@ -53,6 +53,7 @@ pub struct State {
     /// The machine shown is invented.
     demo: bool = false
     message: str = ""
+    drip: Drip = Drip {}
 }
 
 const HISTORY: u64 = 400
@@ -278,6 +279,7 @@ pub fn State.key(mut s: State, code: u32, mods: u8) -> Todo {
     }
     else if code == 'U' { s.tagged = Set.new() }
     else if code == 'z' { s.paused = !s.paused }
+    else if code == 'B' { s.drip.pouring = !s.drip.pouring }
     else if code == 'L' { s.light = !s.light; s.look_chosen = true }
     else if (code == 'k' || code == terminal.KEY_F1 + 8) && s.rows.len() > 0 { s.follow(); s.mode = .Kill; s.choice = 0 }
     else if code == terminal.KEY_ENTER && s.rows.len() > 0 { s.follow(); s.mode = .Details }

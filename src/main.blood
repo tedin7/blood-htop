@@ -1,7 +1,7 @@
 /// `htop`: an interactive process viewer.
 namespace htop
 
-const VERSION: str = "0.2.0"
+const VERSION: str = "0.3.0"
 
 const USAGE: str = """
 htop, an interactive process viewer written in Blood
@@ -14,6 +14,7 @@ usage: htop [options]
   -f, --filter TEXT     only processes that match TEXT
       --root DIR        read DIR/proc, DIR/sys and DIR/etc instead of this system's
       --light, --dark   the look; otherwise it follows the terminal (L changes it)
+      --blood           let it run down the screen (B starts and stops it)
       --once [COLSxROWS]  print one frame and exit
       --demo            show an invented machine
   -h, --help
@@ -36,6 +37,7 @@ struct Options {
     demo: bool = false
     once: bool = false
     look: Option<bool> = Option<bool>.None
+    blood: bool = false
     cols: u16 = 120
     rows: u16 = 36
     sort: Sort = Sort.Cpu
@@ -69,6 +71,7 @@ fn parse_options(args: Vec<str>) -> Options fails { Usage } {
         i += 1
         if a == "-t" || a == "--tree" { o.tree = true; continue }
         if a == "--demo" { o.demo = true; continue }
+        if a == "--blood" { o.blood = true; continue }
         if a == "--light" || a == "--dark" { o.look = .Some(a == "--light"); continue }
         if a == "--once" {
             o.once = true
@@ -154,6 +157,9 @@ fn once(o: Options, mut s: State, mut sampler: Sampler) needs { std.sys.Host, In
         s.update(next(o, mut sampler, 0))
     }
     let u = terminal.Screen.from_caps(terminal.caps_from_env(), ui.tokens.Theme.Dark, o.cols, o.rows)
+    // One picture has no time to run, so it shows the sixth second.
+    s.drip.tick(0)
+    s.drip.tick(6000)
     draw(mut u.grid, mut s)
     let _ = u.present(1)
     std.sys.Stdio.write_out(u.out.view_of())?
@@ -180,11 +186,12 @@ fn interactive(o: Options, mut s: State, mut sampler: Sampler) -> u8
     let status: u8 = 0
     let quit = false
     while !quit {
+        s.drip.tick(h.now() / 1_000_000)
         draw(mut u.grid, mut s)
         rev += 1
         let n = u.present(rev)
         if !h.show(mut u, n) { status = 1; break }
-        let got = h.read(u.wait_deadline(due), mut input)
+        let got = h.read(u.wait_deadline(if s.drip.running { std.num.min<u64>(due, h.now() + DRIP_FRAME_NS) } else { due }), mut input)
         if got < 0 { break }
         u.keys_from_host(h)
         loop {
@@ -233,6 +240,7 @@ pub fn main() -> u8 {
         }
         let o = parse_options(args) catch { Usage { why } => { std.sys.Stdio.eprintln("htop: ${why}\nTry htop --help."); return 2 } }
         let s = State { sort: o.sort, tree: o.tree, user: o.user.clone(), filter: o.filter.clone(), demo: o.demo, light: o.look ?? false, look_chosen: o.look.is_some() }
+        s.drip.pouring = o.blood
         let sampler = Sampler.new(o.root)
         if o.once {
             try { once(o, mut s, mut sampler)?; 0 } catch { std.sys.IoError { .. } => 1 }

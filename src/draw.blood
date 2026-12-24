@@ -465,7 +465,7 @@ fn draw_menu(mut g: terminal.Grid, look: Palette, title: str, items: Vec<str>, c
     }
 }
 
-const HELP: [(str, str); 17] = [
+const HELP: [(str, str); 18] = [
     ("↑ ↓ PgUp PgDn", "move"),
     ("g G", "first, last"),
     ("/", "filter by command, user or PID"),
@@ -482,6 +482,7 @@ const HELP: [(str, str); 17] = [
     ("Enter", "details of the process"),
     ("z", "pause"),
     ("L", "light or dark"),
+    ("B", "blood"),
     ("q", "quit"),
 ]
 
@@ -570,4 +571,5 @@ pub fn draw(mut g: terminal.Grid, mut s: State) {
         .Details => { if s.current() is .Some(i) { draw_details(mut g, look, s.snap.procs[i]) } },
         _ => {},
     }
+    draw_drip(mut g, mut s.drip, look)
 }
