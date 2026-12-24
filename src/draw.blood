@@ -435,6 +435,10 @@ fn draw_keys(mut g: terminal.Grid, look: Palette, s: State, y: u64, w: u64) {
         return
     }
     let x: u64 = 2
+    if s.drip.pouring {
+        x += put(mut g, x, y, less(w, 3), "b", bold(look.accent, look.back)) + 1
+        x += put(mut g, x, y, less(w, x + 1), "stop the blood", ink(look.soft, look.back)) + 3
+    }
     for (key, what) in [("/", "filter"), ("t", "tree"), ("s", "sort"), ("k", "kill"), ("space", "tag"), ("u", "user"), ("Enter", "details"), ("z", "pause"), ("?", "help"), ("q", "quit")] {
         let need = key.len() + what.len() + 1
         if x + need >= w { break }
@@ -482,7 +486,7 @@ const HELP: [(str, str); 18] = [
     ("Enter", "details of the process"),
     ("z", "pause"),
     ("L", "light or dark"),
-    ("B", "blood"),
+    ("b", "blood, again or Esc to stop"),
     ("q", "quit"),
 ]
 

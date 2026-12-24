@@ -301,7 +301,7 @@ test "look: L changes it, and options choose it" {
 
 test "blood: it runs down, and off when stopped" {
     let s = State {}
-    let _ = s.key('B', 0)
+    let _ = s.key('b', 0)
     s.drip.tick(5000)
     assert s.drip.running && s.drip.at == 0
     s.drip.tick(9000)
@@ -314,8 +314,8 @@ test "blood: it runs down, and off when stopped" {
         if run_at(later, x, 30) is .Some((next, _)) { assert next >= head || next == 0 }
     }
     assert wet > 20
-    let _ = s.key('B', 0)
-    s.drip.tick(65_000)
+    let _ = s.key(terminal.KEY_ESCAPE, 0)
+    s.drip.tick(12_000)
     assert s.drip.stop == 4000
     let g = terminal.new_grid(40, 12)
     draw(mut g, mut s)

@@ -1,7 +1,7 @@
 /// `htop`: an interactive process viewer.
 namespace htop
 
-const VERSION: str = "0.3.0"
+const VERSION: str = "0.3.1"
 
 const USAGE: str = """
 htop, an interactive process viewer written in Blood
@@ -14,7 +14,7 @@ usage: htop [options]
   -f, --filter TEXT     only processes that match TEXT
       --root DIR        read DIR/proc, DIR/sys and DIR/etc instead of this system's
       --light, --dark   the look; otherwise it follows the terminal (L changes it)
-      --blood           let it run down the screen (B starts and stops it)
+      --blood           let it run down the screen (b starts and stops it)
       --once [COLSxROWS]  print one frame and exit
       --demo            show an invented machine
   -h, --help

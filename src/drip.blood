@@ -12,6 +12,7 @@ pub struct Drip {
     /// Whether new blood comes. When it stops, what is on the screen still runs off.
     pouring: bool = false
     running: bool = false
+    leaving: bool = false
     /// Milliseconds since it began, and when it was stopped.
     at: u64 = 0
     stop: u64 = 0
@@ -20,9 +21,11 @@ pub struct Drip {
 
 /// Follows the clock, in milliseconds.
 pub fn Drip.tick(mut d: Drip, now: u64) {
-    if d.pouring && !d.running { d.running = true; d.since = now }
+    if d.pouring && (!d.running || d.leaving) { d.running = true; d.since = now }
+    d.leaving = !d.pouring
     d.at = less(now, d.since)
-    if d.pouring { d.stop = d.at }
+    // Once stopped, what is left runs off fast: a slow end looks like a key that did nothing.
+    if d.pouring { d.stop = d.at } else { d.at = d.stop + less(d.at, d.stop) * 8 }
 }
 
 @overflow(wrap)
@@ -55,14 +58,14 @@ fn under(c: terminal.Color, fallback: u32) -> u32 {
     if c is .Rgb { r, g, b } { (r.to_u32() << 16) | (g.to_u32() << 8) | b.to_u32() } else { fallback }
 }
 
-/// Paints the blood over what is drawn, and notes when the last of it is gone.
+/// Paints the blood over what is drawn, all but the line of keys, and notes when the last of it is gone.
 fn draw_drip(mut g: terminal.Grid, mut d: Drip, look: Palette) {
     if !d.running { return }
     let any = false
     for x in 0..g.cols {
         let .Some((head, length)) = run_at(d, x, g.rows) else { continue }
         let first = less(head, length) / 8
-        for y in first..std.num.min<u64>(head / 8 + 1, g.rows) {
+        for y in first..std.num.min<u64>(head / 8 + 1, less(g.rows, 1)) {
             any = true
             let st = terminal.cell_style(g, x, y)
             let back = under(st.bg, look.back)

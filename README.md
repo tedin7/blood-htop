@@ -13,7 +13,7 @@ An interactive process viewer for Linux, in the spirit of `htop`, written in [Bl
 
 ![The light look](docs/light.png)
 
-- It is written in Blood, so `B` lets some run down the screen. The table stays readable and keeps working.
+- It is written in Blood, so `b` lets some run down the screen. The table stays readable and keeps working.
 
 ![Blood running down the screen](docs/blood.png)
 
@@ -53,7 +53,7 @@ blood build htop.main --release -o ./htop
 | `Enter` | details |
 | `z` | pause |
 | `L` | light or dark |
-| `B` | let blood run down the screen, again to stop |
+| `b` | let blood run down the screen; again, or `Esc`, to stop |
 | `?` | help |
 | `q` | quit |
 
