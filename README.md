@@ -76,15 +76,15 @@ The function keys of `htop` for these actions work as well: F1, F3 to F10.
 
 ## How much it uses
 
-Processor (of one core) and memory (resident), both refreshing every second. Mean of three short runs on each machine, 24 December 2026.
+Processor (of one core) and memory (resident), both refreshing every second. Mean of three runs of one minute for each program, in turn, on each machine, 24 December 2026.
 
 | Linux server | Processor, htop | Processor, blood-htop | Memory, htop | Memory, blood-htop |
 |---|---|---|---|---|
-| 918 processes, htop 3.4.1 | 14.5% | 2.1% | 11.1 MB | 4.8 MB |
-| second server, htop 3.4.1 | 9.7% | 2.9% | 5.5 MB | 3.0 MB |
-| third server, htop 3.2.2 | 5.5% | 0.9% | 6.9 MB | 3.3 MB |
+| about 800 processes, htop 3.4.1 | 10.9% | 1.6% | 10.0 MB | 4.1 MB |
+| about 290 processes, htop 3.4.1 | 9.9% | 3.4% | 5.4 MB | 3.0 MB |
+| about 450 processes, htop 3.2.2 | 5.1% | 0.7% | 6.6 MB | 3.3 MB |
 
-blood-htop has fewer features than htop, and this explains part of the difference. With threads hidden, htop still used about 4 to 6 times more processor. With the blood running it draws all the time and uses more.
+blood-htop has fewer features than htop, and this explains part of the difference. In a shorter check with threads hidden, htop still used about 4 to 6 times more processor. With the blood running it draws all the time and uses more.
 
 ## Good to know
 
