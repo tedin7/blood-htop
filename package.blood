@@ -1,10 +1,10 @@
 /// `htop`: an interactive process viewer for Linux, drawn with Blood's `terminal` package.
 Package {
     name: "htop"
-    version: "0.1.1"
+    version: "0.2.0"
     entry: "htop.main"
     deps: [
         Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true },
     ]
-    ffi: Ffi { symbols: ["setpriority"] }
+    ffi: Ffi { symbols: ["setpriority", "sysinfo"] }
 }

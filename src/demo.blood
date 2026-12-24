@@ -20,7 +20,7 @@ fn invented(pid: u64, ppid: u64, user: str, cpu: u64, rss: u64, ticks: u64, comm
 
 /// The invented machine at its `t`-th reading.
 pub fn demo(t: u64) -> Snapshot {
-    let s = Snapshot { cpu_known: true, uptime: 412_922 + t, temperature: wave(t, 40, 46, 58), host: "demo", kernel: "6.12.8" }
+    let s = Snapshot { cpu_known: true, net_known: true, disk_known: true, uptime: 412_922 + t, temperature: wave(t, 40, 46, 58), host: "demo", kernel: "6.12.8" }
     s.memory = Memory { total: 33_554_432, free: 5_100_000, available: 33_554_432 - wave(t, 90, 13_900_000, 19_400_000), buffers: 431_000, cached: 6_500_000, shared: 116_000, swap_total: 8_388_608, swap_free: 7_864_320 }
     for i in 0..8u64 { s.cores.push(std.num.min<u64>(wave(t * (i + 3) + i * 17, 46, 60 + i * 20, 360 + i * 85), 1000)) }
     let sum: u64 = 0

@@ -47,6 +47,9 @@ pub struct State {
     mode: Mode = Mode.Normal
     choice: u64 = 0
     paused: bool = false
+    light: bool = false
+    /// The look was chosen, so the terminal's own background no longer decides it.
+    look_chosen: bool = false
     /// The machine shown is invented.
     demo: bool = false
     message: str = ""
@@ -275,6 +278,7 @@ pub fn State.key(mut s: State, code: u32, mods: u8) -> Todo {
     }
     else if code == 'U' { s.tagged = Set.new() }
     else if code == 'z' { s.paused = !s.paused }
+    else if code == 'L' { s.light = !s.light; s.look_chosen = true }
     else if (code == 'k' || code == terminal.KEY_F1 + 8) && s.rows.len() > 0 { s.follow(); s.mode = .Kill; s.choice = 0 }
     else if code == terminal.KEY_ENTER && s.rows.len() > 0 { s.follow(); s.mode = .Details }
     else if code == '?' || code == 'h' || code == terminal.KEY_F1 { s.mode = .Help }

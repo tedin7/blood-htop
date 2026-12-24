@@ -271,6 +271,34 @@ test "hidden counters: use comes from the idle clocks" {
     }
 }
 
+test "hidden disks: the processes say what they moved" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/m/proc/7")?
+        save("/m/proc/stat", "cpu 5 0 0 5\ncpu0 5 0 0 5\n")?
+        save("/m/proc/7/stat", "7 (x) R 1 7 7 0 -1 0 0 0 0 0 100 0 0 0 20 0 1 0 500 1024000 2500")?
+        save("/m/proc/7/io", "rchar: 9\nread_bytes: 1000\nwrite_bytes: 50\ncancelled_write_bytes: 0\n")?
+        let m = Sampler.new("/m")
+        let a = m.take(1_000_000_000)
+        assert a.disk_known && a.disk == Flow {} && !a.net_known && !a.stand_in
+        save("/m/proc/7/io", "rchar: 9\nread_bytes: 5000\nwrite_bytes: 250\ncancelled_write_bytes: 0\n")?
+        let b = m.take(3_000_000_000)
+        assert b.disk == Flow { a: 2000, b: 100 }
+        assert b.stand_in
+        save("/m/proc/diskstats", "8 0 sda 1 0 10 0 1 0 4 0\n")?
+        assert m.take(4_000_000_000).disk_known
+    }
+}
+
+test "look: L changes it, and options choose it" {
+    let s = State {}
+    let _ = s.key('L', 0)
+    assert s.light && s.look_chosen
+    let _ = s.key('L', 0)
+    assert !s.light
+    assert parse_options(["--light"])?.look == .Some(true) && parse_options(["--dark"])?.look == .Some(false)
+    assert load_text(954_204) == "14.56" && load_text(0) == "0.00" && load_text(65_536 + 3_277) == "1.05"
+}
+
 test "options" {
     let o = parse_options(["-d", "2", "--tree", "-s", "MEM", "-u", "root", "--once", "100x30", "--demo"])?
     assert o.delay_ms == 2000 && o.tree && o.sort == .Mem && o.user == "root" && o.once && o.cols == 100 && o.rows == 30 && o.demo

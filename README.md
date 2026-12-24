@@ -7,8 +7,12 @@ An interactive process viewer for Linux, in the spirit of `htop`, written in [Bl
 - Each processor as a thin bar, with a history of the last readings. With too many for bars, one tile each.
 - Memory, cache and swap; load, uptime, network, disk and processor temperature.
 - Processes in a list or a tree, with small bars for processor and memory use. The program's name stands out from its folder and its arguments.
-- Colour means load: teal is calm, amber is busy, coral is full.
+- Colour means load: teal is calm, amber is busy, coral is full. In the light look, sage, terracotta and oxide.
 - Filter while you type, tag several processes, send a signal, change the priority. The mouse works too.
+- A light look, warm paper with sage and terracotta, and a dark one. It follows the terminal's background; `L` changes it.
+
+![The light look](docs/light.png)
+
 - It adapts to the window. In a small one it looks like this:
 
 ![A small window](docs/small.png)
@@ -20,6 +24,7 @@ You need Blood 0.0.19 and Clang 16 or later.
 ```sh
 git clone https://github.com/tedin7/blood-htop
 cd blood-htop
+blood pkg fetch
 blood build htop.main --release -o ./htop
 ./htop
 ```
@@ -43,6 +48,7 @@ blood build htop.main --release -o ./htop
 | `[` `]` | raise or lower the priority |
 | `Enter` | details |
 | `z` | pause |
+| `L` | light or dark |
 | `?` | help |
 | `q` | quit |
 
@@ -57,6 +63,7 @@ The function keys of `htop` for these actions work as well: F1, F3 to F10.
 -u, --user NAME         only this user's processes
 -f, --filter TEXT       only processes that match TEXT
     --root DIR          read DIR/proc, DIR/sys and DIR/etc instead of this system's
+    --light, --dark     the look; otherwise it follows the terminal
     --once [COLSxROWS]  print one frame and exit
     --demo              show an invented machine
 ```
@@ -67,7 +74,7 @@ The function keys of `htop` for these actions work as well: F1, F3 to F10.
 - Before a signal or a priority change, the program checks that the PID still belongs to the same process.
 - With `--root` or `--demo`, processes can be looked at but not changed.
 - Control characters in command lines are removed before they reach the terminal.
-- Where the system hides its processor counters, as Android does, processor use comes from the idle clocks in `/sys` instead. They can lag for a moment, so these figures are a little less exact. Where those are missing too, the CPU panel says so; the figures of each process still work.
+- Where the system hides its processor counters, as Android does, processor use comes from the idle clocks in `/sys` instead. They can lag for a moment, so these figures are a little less exact. Load and uptime then come from the kernel through `sysinfo`, and disk use is what the visible processes read and wrote. Network use has no other source and shows `n/a`. Where the idle clocks are missing too, the CPU panel says so; the figures of each process still work.
 
 ## What is missing
 
@@ -75,7 +82,7 @@ Compared with the original: a setup screen and saved settings, single threads as
 
 ## What it asks for
 
-The package uses `std.sys.Host` to read `/proc`, `/sys` and `/etc/passwd`, C calls to send signals and to change priorities (`kill`, `setpriority`), and Blood's own `terminal` package with `.Env` and FFI. It opens no network connection and writes no file.
+The package uses `std.sys.Host` to read `/proc`, `/sys` and `/etc/passwd`, C calls to send signals and to change priorities (`kill`, `setpriority`), one to read load and uptime (`sysinfo`), and Blood's own `terminal` package with `.Env` and FFI. It opens no network connection and writes no file.
 
 ## Tests
 

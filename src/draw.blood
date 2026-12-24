@@ -1,19 +1,56 @@
 /// Draws a `State` on a cell grid. Every size comes from the grid, so any window works.
 namespace htop
 
-const BACK: u32 = 0x0b0f19
-const PANEL: u32 = 0x34425c
-const TEXT: u32 = 0xd6deeb
-const SOFT: u32 = 0x7f8ea8
-const TRACK: u32 = 0x222c40
-const ACCENT: u32 = 0x5eead4
-const TEAL: u32 = 0x2dd4bf
-const AMBER: u32 = 0xf5b041
-const CORAL: u32 = 0xf7567c
-const BLUE: u32 = 0x60a5fa
-const BAND: u32 = 0x17374a
-const MARK: u32 = 0x2b2540
-const HEAD: u32 = 0x131b2b
+/// The colours of one look.
+@derive(Copy)
+pub struct Palette {
+    back: u32
+    panel: u32
+    text: u32
+    soft: u32
+    track: u32
+    accent: u32
+    calm: u32
+    busy: u32
+    full: u32
+    cool: u32
+    band: u32
+    mark: u32
+    head: u32
+}
+
+const DARK: Palette = Palette {
+    back: 0x0b0f19,
+    panel: 0x34425c,
+    text: 0xd6deeb,
+    soft: 0x7f8ea8,
+    track: 0x222c40,
+    accent: 0x5eead4,
+    calm: 0x2dd4bf,
+    busy: 0xf5b041,
+    full: 0xf7567c,
+    cool: 0x60a5fa,
+    band: 0x17374a,
+    mark: 0x2b2540,
+    head: 0x131b2b,
+}
+
+/// Warm paper with sage and terracotta inks.
+const LIGHT: Palette = Palette {
+    back: 0xf9f8f6,
+    panel: 0xcfcbc3,
+    text: 0x201e1d,
+    soft: 0x645c50,
+    track: 0xe5e3de,
+    accent: 0x8c491a,
+    calm: 0x465227,
+    busy: 0xc67139,
+    full: 0x8f3322,
+    cool: 0xc67139,
+    band: 0xfdeee1,
+    mark: 0xdceee2,
+    head: 0xeeece8,
+}
 
 fn rgb(hex: u32) -> terminal.Color {
     terminal.rgb((hex >> 16).to_u8(), ((hex >> 8) & 255).to_u8(), (hex & 255).to_u8())
@@ -32,9 +69,9 @@ fn mix(a: u32, b: u32, t: u64) -> u32 {
     out
 }
 
-/// Teal when calm, amber when busy, coral when full. `v` is in thousandths.
-pub fn heat(v: u64) -> u32 {
-    if v >= 1000 { CORAL } else if v < 600 { mix(TEAL, AMBER, v * 1000 / 600) } else { mix(AMBER, CORAL, (v - 600) * 1000 / 400) }
+/// From calm through busy to full. `v` is in thousandths.
+fn heat(look: Palette, v: u64) -> u32 {
+    if v >= 1000 { look.full } else if v < 600 { mix(look.calm, look.busy, v * 1000 / 600) } else { mix(look.busy, look.full, (v - 600) * 1000 / 400) }
 }
 
 /// Tenths as `12.3`.
@@ -83,34 +120,34 @@ fn area(x: u64, y: u64, w: u64, h: u64) -> ui.tokens.Area {
     ui.tokens.Area.new(x.to_u16(), y.to_u16(), w.to_u16(), h.to_u16())
 }
 
-fn fill(mut g: terminal.Grid, x: u64, y: u64, w: u64, h: u64, bg: u32) {
-    terminal.fill_rect(mut g, area(x, y, w, h), std.text.Char(32), ink(TEXT, bg))
+fn fill(mut g: terminal.Grid, look: Palette, x: u64, y: u64, w: u64, h: u64, bg: u32) {
+    terminal.fill_rect(mut g, area(x, y, w, h), std.text.Char(32), ink(look.text, bg))
 }
 
-fn panel(mut g: terminal.Grid, x: u64, y: u64, w: u64, h: u64, title: str, value: str, value_ink: u32) {
-    terminal.draw_box(mut g, area(x, y, w, h), terminal.Border.Rounded, ink(PANEL, BACK))
+fn panel(mut g: terminal.Grid, look: Palette, x: u64, y: u64, w: u64, h: u64, title: str, value: str, value_ink: u32) {
+    terminal.draw_box(mut g, area(x, y, w, h), terminal.Border.Rounded, ink(look.panel, look.back))
     if w < 12 { return }
-    let n = put(mut g, x + 2, y, w - 4, " ${title} ", bold(ACCENT, BACK))
+    let n = put(mut g, x + 2, y, w - 4, " ${title} ", bold(look.accent, look.back))
     let vw = ui.tokens.str_width_with(value, g.width_method)
-    if vw > 0 && n + vw + 8 < w { put_end(mut g, x + w - 2, y, " ${value} ", bold(value_ink, BACK)) }
+    if vw > 0 && n + vw + 8 < w { put_end(mut g, x + w - 2, y, " ${value} ", bold(value_ink, look.back)) }
 }
 
 /// A thin line that fills from the left, in half cells. `v` is in thousandths.
-fn bar(mut g: terminal.Grid, x: u64, y: u64, w: u64, v: u64, bg: u32) {
+fn bar(mut g: terminal.Grid, look: Palette, x: u64, y: u64, w: u64, v: u64, bg: u32) {
     let plain = g.glyphs is terminal.Glyphs.Ascii
     let halves = (v * w * 2 + 500) / 1000
     if v >= 10 && halves == 0 { halves = 1 }
     for i in 0..w {
         let full = halves >= i * 2 + 2
         let half = halves == i * 2 + 1
-        let c = heat(i * 1000 / std.num.max<u64>(w, 1))
+        let c = heat(look, i * 1000 / std.num.max<u64>(w, 1))
         let glyph = if plain { if full || half { "=" } else { "-" } } else if half { "╸" } else { "━" }
-        let _ = terminal.put_str(mut g, x + i, y, glyph, ink(if full || half { c } else { TRACK }, bg))
+        let _ = terminal.put_str(mut g, x + i, y, glyph, ink(if full || half { c } else { look.track }, bg))
     }
 }
 
 /// The newest values at the right, two to a cell and four dots to a row.
-fn graph(mut g: terminal.Grid, x: u64, y: u64, w: u64, h: u64, values: Vec<u64>, low: Option<u32>) {
+fn graph(mut g: terminal.Grid, look: Palette, x: u64, y: u64, w: u64, h: u64, values: Vec<u64>, low: Option<u32>) {
     let dots = h * 4
     for cx in 0..w {
         let levels: [u64; 2] = [0, 0]
@@ -130,10 +167,10 @@ fn graph(mut g: terminal.Grid, x: u64, y: u64, w: u64, h: u64, values: Vec<u64>,
                 for d in 0..up { mask = mask | (1u8 << ((3 - d) * 2 + k).to_u8()) }
             }
             if mask != 0 {
-                let c = if low is .Some(c) { c } else { heat((base * 1000 + 2000) / dots) }
+                let c = if low is .Some(c) { c } else { heat(look, (base * 1000 + 2000) / dots) }
                 // Braille is in every common font, so it is drawn wherever Unicode is.
-                if g.glyphs is terminal.Glyphs.Ascii { terminal.put_braille(mut g, x + cx, y + cy, mask, ink(c, BACK)) }
-                else { let _ = terminal.put_str(mut g, x + cx, y + cy, std.text.from_scalar(terminal.braille_char(mask)), ink(c, BACK)) }
+                if g.glyphs is terminal.Glyphs.Ascii { terminal.put_braille(mut g, x + cx, y + cy, mask, ink(c, look.back)) }
+                else { let _ = terminal.put_str(mut g, x + cx, y + cy, std.text.from_scalar(terminal.braille_char(mask)), ink(c, look.back)) }
             }
         }
     }
@@ -150,7 +187,7 @@ fn core_rows(n: u64, w: u64, max: u64) -> u64 {
 }
 
 /// Processors as labelled bars in columns, or one tile each when there are too many for bars.
-fn draw_cores(mut g: terminal.Grid, x: u64, y: u64, w: u64, h: u64, cores: Vec<u64>) {
+fn draw_cores(mut g: terminal.Grid, look: Palette, x: u64, y: u64, w: u64, h: u64, cores: Vec<u64>) {
     let n = cores.len()
     if n == 0 || h == 0 { return }
     let cols = (n + h - 1) / h
@@ -159,106 +196,106 @@ fn draw_cores(mut g: terminal.Grid, x: u64, y: u64, w: u64, h: u64, cores: Vec<u
         for i in 0..n {
             let cx = x + i / h * cell
             let cy = y + i % h
-            let _ = put(mut g, cx, cy, 3, "${i}", ink(SOFT, BACK))
-            bar(mut g, cx + 3, cy, cell - 10, cores[i], BACK)
-            put_end(mut g, cx + cell - 2, cy, "${(cores[i] + 5) / 10}%", ink(if cores[i] >= 600 { heat(cores[i]) } else { TEXT }, BACK))
+            let _ = put(mut g, cx, cy, 3, "${i}", ink(look.soft, look.back))
+            bar(mut g, look, cx + 3, cy, cell - 10, cores[i], look.back)
+            put_end(mut g, cx + cell - 2, cy, "${(cores[i] + 5) / 10}%", ink(if cores[i] >= 600 { heat(look, cores[i]) } else { look.text }, look.back))
         }
     } else {
         let per = std.num.max<u64>(w / 2, 1)
         for i in 0..n {
             if i / per >= h { return }
-            terminal.put_eighth_v(mut g, x + i % per * 2, y + i / per, (cores[i] * 7 / 1000 + 1).to_u8(), ink(heat(cores[i]), TRACK))
+            terminal.put_eighth_v(mut g, x + i % per * 2, y + i / per, (cores[i] * 7 / 1000 + 1).to_u8(), ink(heat(look, cores[i]), look.track))
         }
     }
 }
 
-fn draw_cpu(mut g: terminal.Grid, s: State, x: u64, y: u64, w: u64, h: u64) {
+fn draw_cpu(mut g: terminal.Grid, look: Palette, s: State, x: u64, y: u64, w: u64, h: u64) {
     let c = s.snap
-    panel(mut g, x, y, w, h, "CPU", if c.cpu_known { "${tenths(c.cpu)}%" } else { "" }, heat(c.cpu))
+    panel(mut g, look, x, y, w, h, "CPU", if c.cpu_known { "${tenths(c.cpu)}%" } else { "" }, heat(look, c.cpu))
     if h < 4 || w < 16 { return }
     if c.cpu_hidden {
-        let _ = put(mut g, x + 2, y + 1, w - 4, "This system hides its CPU counters.", ink(SOFT, BACK))
-        let _ = put(mut g, x + 2, y + 2, w - 4, "Per-process figures still work.", ink(SOFT, BACK))
+        let _ = put(mut g, x + 2, y + 1, w - 4, "This system hides its CPU counters.", ink(look.soft, look.back))
+        let _ = put(mut g, x + 2, y + 2, w - 4, "Per-process figures still work.", ink(look.soft, look.back))
         return
     }
     let inner = h - 2
     // The graph gets at least three rows when there is height for it, and all that the cores leave.
     let core_h = core_rows(c.cores.len(), w - 4, if inner >= 7 { inner - 4 } else { inner })
     let graph_h = if inner >= core_h + 3 { inner - core_h - 1 } else { 0 }
-    draw_cores(mut g, x + 2, y + 1, w - 4, core_h, c.cores)
-    if graph_h > 0 { graph(mut g, x + 2, y + h - 1 - graph_h, w - 4, graph_h, s.cpu_history, .None) }
+    draw_cores(mut g, look, x + 2, y + 1, w - 4, core_h, c.cores)
+    if graph_h > 0 { graph(mut g, look, x + 2, y + h - 1 - graph_h, w - 4, graph_h, s.cpu_history, .None) }
 }
 
-fn meter(mut g: terminal.Grid, x: u64, y: u64, w: u64, label: str, part: u64, whole: u64) {
-    let _ = put(mut g, x, y, 6, label, ink(SOFT, BACK))
+fn meter(mut g: terminal.Grid, look: Palette, x: u64, y: u64, w: u64, label: str, part: u64, whole: u64) {
+    let _ = put(mut g, x, y, 6, label, ink(look.soft, look.back))
     let text = "${size(part)} / ${size(whole)}"
     if w > 30 {
-        bar(mut g, x + 6, y, w - 22, per_mille(part, whole), BACK)
+        bar(mut g, look, x + 6, y, w - 22, per_mille(part, whole), look.back)
     }
-    put_end(mut g, x + w, y, text, ink(TEXT, BACK))
+    put_end(mut g, x + w, y, text, ink(look.text, look.back))
 }
 
-fn draw_memory(mut g: terminal.Grid, s: State, x: u64, y: u64, w: u64, h: u64) {
+fn draw_memory(mut g: terminal.Grid, look: Palette, s: State, x: u64, y: u64, w: u64, h: u64) {
     let m = s.snap.memory
     let used = per_mille(m.used(), m.total)
-    panel(mut g, x, y, w, h, "Memory", "${tenths(used)}%", heat(used))
+    panel(mut g, look, x, y, w, h, "Memory", "${tenths(used)}%", heat(look, used))
     if h < 4 || w < 16 { return }
     let ix = x + 2
     let iw = w - 4
     let inner = h - 2
-    meter(mut g, ix, y + 1, iw, "RAM", m.used(), m.total)
-    if inner >= 2 { meter(mut g, ix, y + 2, iw, "Cache", m.cached + m.buffers, m.total) }
+    meter(mut g, look, ix, y + 1, iw, "RAM", m.used(), m.total)
+    if inner >= 2 { meter(mut g, look, ix, y + 2, iw, "Cache", m.cached + m.buffers, m.total) }
     if inner >= 3 {
-        if m.swap_total > 0 { meter(mut g, ix, y + 3, iw, "Swap", less(m.swap_total, m.swap_free), m.swap_total) }
+        if m.swap_total > 0 { meter(mut g, look, ix, y + 3, iw, "Swap", less(m.swap_total, m.swap_free), m.swap_total) }
         else {
-            let _ = put(mut g, ix, y + 3, 6, "Swap", ink(SOFT, BACK))
-            put_end(mut g, ix + iw, y + 3, "none", ink(SOFT, BACK))
+            let _ = put(mut g, ix, y + 3, 6, "Swap", ink(look.soft, look.back))
+            put_end(mut g, ix + iw, y + 3, "none", ink(look.soft, look.back))
         }
     }
-    if inner >= 6 { graph(mut g, ix, y + 5, iw, inner - 4, s.mem_history, .Some(BLUE)) }
+    if inner >= 6 { graph(mut g, look, ix, y + 5, iw, inner - 4, s.mem_history, .Some(look.cool)) }
 }
 
-fn fact(mut g: terminal.Grid, x: u64, y: u64, w: u64, label: str, value: str) {
-    let _ = put(mut g, x, y, 9, label, ink(SOFT, BACK))
-    if w > 9 { let _ = put(mut g, x + 9, y, w - 9, value, ink(TEXT, BACK)) }
+fn fact(mut g: terminal.Grid, look: Palette, x: u64, y: u64, w: u64, label: str, value: str) {
+    let _ = put(mut g, x, y, 9, label, ink(look.soft, look.back))
+    if w > 9 { let _ = put(mut g, x + 9, y, w - 9, value, ink(look.text, look.back)) }
 }
 
-fn draw_system(mut g: terminal.Grid, s: State, x: u64, y: u64, w: u64, h: u64) {
+fn draw_system(mut g: terminal.Grid, look: Palette, s: State, x: u64, y: u64, w: u64, h: u64) {
     let c = s.snap
-    panel(mut g, x, y, w, h, "System", c.host, TEXT)
+    panel(mut g, look, x, y, w, h, "System", c.host, look.text)
     if h < 4 || w < 16 { return }
     let load = if c.load.len() >= 3 { "${c.load[0]}  ${c.load[1]}  ${c.load[2]}" } else { "-" }
     let facts: Vec<(str, str)> = [
         ("Load", load),
         ("Tasks", "${c.procs.len()}, ${c.running} running"),
         ("Uptime", uptime(c.uptime)),
-        ("Network", "↓ ${size(c.net.a / 1024)}/s  ↑ ${size(c.net.b / 1024)}/s"),
-        ("Disk", "read ${size(c.disk.a / 1024)}/s  write ${size(c.disk.b / 1024)}/s"),
+        ("Network", if c.net_known { "↓ ${size(c.net.a / 1024)}/s  ↑ ${size(c.net.b / 1024)}/s" } else { "n/a" }),
+        ("Disk", if c.disk_known { "R ${size(c.disk.a / 1024)}/s  W ${size(c.disk.b / 1024)}/s" } else { "n/a" }),
         ("Threads", "${c.threads}"),
     ]
     if c.temperature > 0 { facts.push(("CPU temp", "${c.temperature} °C")) }
     if !c.kernel.is_empty() { facts.push(("Kernel", c.kernel.clone())) }
     let inner = h - 2
     for i in 0..facts.len() {
-        if i < inner { fact(mut g, x + 2, y + 1 + i, w - 4, facts[i].0, facts[i].1) }
+        if i < inner { fact(mut g, look, x + 2, y + 1 + i, w - 4, facts[i].0, facts[i].1) }
     }
 }
 
 /// The top of a small window: three lines without frames.
-fn draw_strip(mut g: terminal.Grid, s: State, w: u64) {
+fn draw_strip(mut g: terminal.Grid, look: Palette, s: State, w: u64) {
     let c = s.snap
     let m = c.memory
     let mem = per_mille(m.used(), m.total)
-    let _ = put(mut g, 1, 0, 4, "CPU", bold(ACCENT, BACK))
-    let _ = put(mut g, 1, 1, 4, "MEM", bold(ACCENT, BACK))
+    let _ = put(mut g, 1, 0, 4, "CPU", bold(look.accent, look.back))
+    let _ = put(mut g, 1, 1, 4, "MEM", bold(look.accent, look.back))
     if w > 24 {
-        bar(mut g, 5, 0, w - 13, c.cpu, BACK)
-        bar(mut g, 5, 1, w - 13, mem, BACK)
+        bar(mut g, look, 5, 0, w - 13, c.cpu, look.back)
+        bar(mut g, look, 5, 1, w - 13, mem, look.back)
     }
-    put_end(mut g, less(w, 1), 0, if c.cpu_known { "${tenths(c.cpu)}%" } else { "n/a" }, ink(TEXT, BACK))
-    put_end(mut g, less(w, 1), 1, "${tenths(mem)}%", ink(TEXT, BACK))
+    put_end(mut g, less(w, 1), 0, if c.cpu_known { "${tenths(c.cpu)}%" } else { "n/a" }, ink(look.text, look.back))
+    put_end(mut g, less(w, 1), 1, "${tenths(mem)}%", ink(look.text, look.back))
     let load = if c.load.len() > 0 { c.load[0].clone() } else { "-" }
-    let _ = put(mut g, 1, 2, less(w, 2), "load ${load}  tasks ${c.procs.len()}  up ${uptime(c.uptime)}", ink(SOFT, BACK))
+    let _ = put(mut g, 1, 2, less(w, 2), "load ${load}  tasks ${c.procs.len()}  up ${uptime(c.uptime)}", ink(look.soft, look.back))
 }
 
 @derive(Copy)
@@ -290,13 +327,13 @@ fn columns(x: u64, w: u64) -> Vec<Column> {
 
 fn left_sided(by: Sort) -> bool { by == .User || by == .Command }
 
-fn draw_command(mut g: terminal.Grid, x: u64, y: u64, w: u64, p: Proc, prefix: str, bg: u32) {
+fn draw_command(mut g: terminal.Grid, look: Palette, x: u64, y: u64, w: u64, p: Proc, prefix: str, bg: u32) {
     let at = x
     let end = x + w
-    at += put(mut g, at, y, w, prefix, ink(PANEL, bg))
+    at += put(mut g, at, y, w, prefix, ink(look.panel, bg))
     if at >= end { return }
     if p.kernel {
-        let _ = put(mut g, at, y, end - at, "[${p.command}]", ink(SOFT, bg))
+        let _ = put(mut g, at, y, end - at, "[${p.command}]", ink(look.soft, bg))
         return
     }
     // The program's own name stands out; its folder and its arguments stay quiet.
@@ -305,39 +342,39 @@ fn draw_command(mut g: terminal.Grid, x: u64, y: u64, w: u64, p: Proc, prefix: s
     if p.command.starts_with("/") {
         for i in 0..cut { if p.command.byte(i) == '/' { slash = i + 1 } }
     }
-    at += put(mut g, at, y, end - at, p.command[0..slash], ink(SOFT, bg))
-    if at < end { at += put(mut g, at, y, end - at, p.command[slash..cut], ink(TEXT, bg)) }
-    if at < end { let _ = put(mut g, at, y, end - at, p.command[cut..p.command.len()], ink(SOFT, bg)) }
+    at += put(mut g, at, y, end - at, p.command[0..slash], ink(look.soft, bg))
+    if at < end { at += put(mut g, at, y, end - at, p.command[slash..cut], ink(look.text, bg)) }
+    if at < end { let _ = put(mut g, at, y, end - at, p.command[cut..p.command.len()], ink(look.soft, bg)) }
 }
 
-fn draw_row(mut g: terminal.Grid, s: State, cols: Vec<Column>, y: u64, p: Proc, prefix: str, bg: u32) {
+fn draw_row(mut g: terminal.Grid, look: Palette, s: State, cols: Vec<Column>, y: u64, p: Proc, prefix: str, bg: u32) {
     for c in cols {
         let end = c.x + c.w
         match c.by {
-            .Pid => put_end(mut g, end, y, "${p.pid}", ink(SOFT, bg)),
-            .User => { let _ = put(mut g, c.x, y, c.w, p.user, ink(if p.user == "root" { SOFT } else { BLUE }, bg)); },
-            .Nice => put_end(mut g, end, y, "${p.nice}", ink(if p.nice == 0 { SOFT } else { AMBER }, bg)),
-            .Virt => put_end(mut g, end, y, size(p.virt), ink(SOFT, bg)),
-            .Res => put_end(mut g, end, y, size(p.rss), ink(TEXT, bg)),
+            .Pid => put_end(mut g, end, y, "${p.pid}", ink(look.soft, bg)),
+            .User => { let _ = put(mut g, c.x, y, c.w, p.user, ink(if p.user == "root" { look.soft } else { look.cool }, bg)); },
+            .Nice => put_end(mut g, end, y, "${p.nice}", ink(if p.nice == 0 { look.soft } else { look.busy }, bg)),
+            .Virt => put_end(mut g, end, y, size(p.virt), ink(look.soft, bg)),
+            .Res => put_end(mut g, end, y, size(p.rss), ink(look.text, bg)),
             .Cpu | .Mem => {
                 let v = if c.by == .Cpu { p.cpu } else { p.mem }
-                let fg = if v == 0 { SOFT } else if v >= 200 { heat(v) } else { TEXT }
+                let fg = if v == 0 { look.soft } else if v >= 200 { heat(look, v) } else { look.text }
                 put_end(mut g, end, y, tenths(v), ink(fg, bg))
-                if c.bar > 0 { bar(mut g, end + 1, y, c.bar - 1, std.num.min<u64>(v, 1000), bg) }
+                if c.bar > 0 { bar(mut g, look, end + 1, y, c.bar - 1, std.num.min<u64>(v, 1000), bg) }
             },
             .Time => {
-                put_end(mut g, end, y, cpu_time(p.ticks), ink(TEXT, bg))
+                put_end(mut g, end, y, cpu_time(p.ticks), ink(look.text, bg))
                 let hot = p.state == 'R'
                 let bad = p.state == 'Z' || p.state == 'D'
                 let st = std.text.from_scalar(p.state.to_u32())
-                let _ = put(mut g, end + 2, y, 1, st, if hot { bold(TEAL, bg) } else if bad { bold(CORAL, bg) } else { ink(SOFT, bg) })
+                let _ = put(mut g, end + 2, y, 1, st, if hot { bold(look.calm, bg) } else if bad { bold(look.full, bg) } else { ink(look.soft, bg) })
             },
-            .Command => draw_command(mut g, c.x, y, c.w, p, prefix, bg),
+            .Command => draw_command(mut g, look, c.x, y, c.w, p, prefix, bg),
         }
     }
 }
 
-fn draw_table(mut g: terminal.Grid, mut s: State, y: u64, w: u64, h: u64) {
+fn draw_table(mut g: terminal.Grid, look: Palette, mut s: State, y: u64, w: u64, h: u64) {
     let shown = s.rows.len()
     let title = if s.tree { "Processes, tree" } else { "Processes" }
     let notes: Vec<str> = []
@@ -347,17 +384,17 @@ fn draw_table(mut g: terminal.Grid, mut s: State, y: u64, w: u64, h: u64) {
     if s.tagged.len() > 0 { notes.push("${s.tagged.len()} tagged") }
     let place = if shown == 0 { "0" } else { "${s.cursor + 1}/${shown}" }
     notes.push(place)
-    panel(mut g, 0, y, w, h, title, std.text.join(notes, " · "), if s.paused { AMBER } else { SOFT })
+    panel(mut g, look, 0, y, w, h, title, std.text.join(notes, " · "), if s.paused { look.busy } else { look.soft })
     if h < 4 || w < 12 { s.page = 1; s.table_y = 0; s.columns = []; return }
     let cols = columns(2, w - 4)
-    fill(mut g, 1, y + 1, w - 2, 1, HEAD)
+    fill(mut g, look, 1, y + 1, w - 2, 1, look.head)
     s.columns = []
     for c in cols {
         s.columns.push((c.x, c.by))
         let on = c.by == s.sort
         let arrow = if s.reversed { "▴" } else { "▾" }
         let label = if on { "${c.by.label()}${arrow}" } else { c.by.label() }
-        let st = if on { bold(ACCENT, HEAD) } else { ink(SOFT, HEAD) }
+        let st = if on { bold(look.accent, look.head) } else { ink(look.soft, look.head) }
         if left_sided(c.by) { let _ = put(mut g, c.x, y + 1, c.w, label, st) } else { put_end(mut g, c.x + c.w, y + 1, label, st) }
     }
     s.page = h - 3
@@ -366,69 +403,69 @@ fn draw_table(mut g: terminal.Grid, mut s: State, y: u64, w: u64, h: u64) {
     if s.cursor >= s.top + s.page { s.top = s.cursor + 1 - s.page }
     s.top = std.num.min<u64>(s.top, less(shown, s.page))
     if shown == 0 {
-        let _ = put(mut g, 3, y + 2, w - 6, "No process matches. Esc clears the filter.", ink(SOFT, BACK))
+        let _ = put(mut g, 3, y + 2, w - 6, "No process matches. Esc clears the filter.", ink(look.soft, look.back))
         return
     }
     for i in 0..s.page {
         let at = s.top + i
         if at >= shown { break }
         let .Some(p) = s.snap.procs.get_view(s.rows[at].at) else { continue }
-        let bg = if at == s.cursor { BAND } else if s.tagged.contains(p.pid) { MARK } else { BACK }
-        if bg != BACK { fill(mut g, 1, y + 2 + i, w - 2, 1, bg) }
-        if s.tagged.contains(p.pid) { let _ = put(mut g, 1, y + 2 + i, 1, "•", bold(AMBER, bg)) }
-        draw_row(mut g, s, cols, y + 2 + i, p, s.rows[at].prefix, bg)
+        let bg = if at == s.cursor { look.band } else if s.tagged.contains(p.pid) { look.mark } else { look.back }
+        if bg != look.back { fill(mut g, look, 1, y + 2 + i, w - 2, 1, bg) }
+        if s.tagged.contains(p.pid) { let _ = put(mut g, 1, y + 2 + i, 1, "•", bold(look.busy, bg)) }
+        draw_row(mut g, look, s, cols, y + 2 + i, p, s.rows[at].prefix, bg)
     }
     if shown > s.page {
         let thumb = std.num.max<u64>(s.page * s.page / shown, 1)
         let from = s.top * (s.page - thumb) / (shown - s.page)
-        for i in 0..thumb { let _ = put(mut g, w - 1, y + 2 + from + i, 1, "┃", ink(SOFT, BACK)) }
+        for i in 0..thumb { let _ = put(mut g, w - 1, y + 2 + from + i, 1, "┃", ink(look.soft, look.back)) }
     }
 }
 
-fn draw_keys(mut g: terminal.Grid, s: State, y: u64, w: u64) {
+fn draw_keys(mut g: terminal.Grid, look: Palette, s: State, y: u64, w: u64) {
     if s.mode == .Filter {
-        let n = put(mut g, 1, y, less(w, 2), " Filter ", bold(BACK, ACCENT))
-        let m = put(mut g, 2 + n, y, less(w, n + 4), s.filter, ink(TEXT, BACK))
-        let _ = put(mut g, 2 + n + m, y, 1, "▏", ink(ACCENT, BACK))
-        put_end(mut g, less(w, 1), y, "Enter keep  Esc clear", ink(SOFT, BACK))
+        let n = put(mut g, 1, y, less(w, 2), " Filter ", bold(look.back, look.accent))
+        let m = put(mut g, 2 + n, y, less(w, n + 4), s.filter, ink(look.text, look.back))
+        let _ = put(mut g, 2 + n + m, y, 1, "▏", ink(look.accent, look.back))
+        put_end(mut g, less(w, 1), y, "Enter keep  Esc clear", ink(look.soft, look.back))
         return
     }
     if !s.message.is_empty() {
-        let _ = put(mut g, 2, y, less(w, 3), s.message, ink(AMBER, BACK))
+        let _ = put(mut g, 2, y, less(w, 3), s.message, ink(look.busy, look.back))
         return
     }
     let x: u64 = 2
     for (key, what) in [("/", "filter"), ("t", "tree"), ("s", "sort"), ("k", "kill"), ("space", "tag"), ("u", "user"), ("Enter", "details"), ("z", "pause"), ("?", "help"), ("q", "quit")] {
         let need = key.len() + what.len() + 1
         if x + need >= w { break }
-        x += put(mut g, x, y, 8, key, bold(ACCENT, BACK)) + 1
-        x += put(mut g, x, y, 10, what, ink(SOFT, BACK)) + 3
+        x += put(mut g, x, y, 8, key, bold(look.accent, look.back)) + 1
+        x += put(mut g, x, y, 10, what, ink(look.soft, look.back)) + 3
     }
 }
 
 /// A framed box in the middle of the window. Returns where its text starts.
-fn popup(mut g: terminal.Grid, w: u64, h: u64, title: str) -> (u64, u64, u64, u64) {
+fn popup(mut g: terminal.Grid, look: Palette, w: u64, h: u64, title: str) -> (u64, u64, u64, u64) {
     let pw = std.num.min<u64>(w, g.cols)
     let ph = std.num.min<u64>(h, g.rows)
     let x = (g.cols - pw) / 2
     let y = (g.rows - ph) / 2
-    fill(mut g, x, y, pw, ph, HEAD)
-    terminal.draw_box(mut g, area(x, y, pw, ph), terminal.Border.Rounded, ink(ACCENT, HEAD))
-    let _ = put(mut g, x + 2, y, less(pw, 4), " ${title} ", bold(ACCENT, HEAD))
+    fill(mut g, look, x, y, pw, ph, look.head)
+    terminal.draw_box(mut g, area(x, y, pw, ph), terminal.Border.Rounded, ink(look.accent, look.head))
+    let _ = put(mut g, x + 2, y, less(pw, 4), " ${title} ", bold(look.accent, look.head))
     (x + 2, y + 1, less(pw, 4), less(ph, 2))
 }
 
-fn draw_menu(mut g: terminal.Grid, title: str, items: Vec<str>, choice: u64) {
-    let (x, y, w, h) = popup(mut g, 48, items.len() + 2, title)
+fn draw_menu(mut g: terminal.Grid, look: Palette, title: str, items: Vec<str>, choice: u64) {
+    let (x, y, w, h) = popup(mut g, look, 48, items.len() + 2, title)
     for i in 0..items.len() {
         if i >= h { return }
-        let bg = if i == choice { BAND } else { HEAD }
-        fill(mut g, x - 1, y + i, w + 2, 1, bg)
-        let _ = put(mut g, x, y + i, w, items[i], if i == choice { bold(TEXT, bg) } else { ink(SOFT, bg) })
+        let bg = if i == choice { look.band } else { look.head }
+        fill(mut g, look, x - 1, y + i, w + 2, 1, bg)
+        let _ = put(mut g, x, y + i, w, items[i], if i == choice { bold(look.text, bg) } else { ink(look.soft, bg) })
     }
 }
 
-const HELP: [(str, str); 16] = [
+const HELP: [(str, str); 17] = [
     ("↑ ↓ PgUp PgDn", "move"),
     ("g G", "first, last"),
     ("/", "filter by command, user or PID"),
@@ -444,14 +481,15 @@ const HELP: [(str, str); 16] = [
     ("[ ]", "raise or lower the priority"),
     ("Enter", "details of the process"),
     ("z", "pause"),
+    ("L", "light or dark"),
     ("q", "quit"),
 ]
 
-fn draw_details(mut g: terminal.Grid, p: Proc) {
+fn draw_details(mut g: terminal.Grid, look: Palette, p: Proc) {
     let want = std.num.min<u64>(less(g.cols, 4), 100)
     let text_w = std.num.max<u64>(less(want, 4), 1)
     let lines = std.num.min<u64>(p.command.len() / text_w + 1, less(g.rows, 12))
-    let (x, y, w, h) = popup(mut g, want, 10 + lines, "${p.name}  ${p.pid}")
+    let (x, y, w, h) = popup(mut g, look, want, 10 + lines, "${p.name}  ${p.pid}")
     let facts: Vec<(str, str)> = [
         ("User", p.user.clone()),
         ("Parent", "${p.ppid}"),
@@ -463,14 +501,14 @@ fn draw_details(mut g: terminal.Grid, p: Proc) {
     ]
     for i in 0..facts.len() {
         if i >= h { return }
-        let _ = put(mut g, x, y + i, 10, facts[i].0, ink(SOFT, HEAD))
-        if w > 10 { let _ = put(mut g, x + 10, y + i, w - 10, facts[i].1, ink(TEXT, HEAD)) }
+        let _ = put(mut g, x, y + i, 10, facts[i].0, ink(look.soft, look.head))
+        if w > 10 { let _ = put(mut g, x + 10, y + i, w - 10, facts[i].1, ink(look.text, look.head)) }
     }
     let from: u64 = 0
     for i in 0..lines {
         if facts.len() + 1 + i >= h { return }
         let to = p.command.floor_char_boundary(std.num.min<u64>(from + w, p.command.len()))
-        let _ = put(mut g, x, y + facts.len() + 1 + i, w, p.command[from..to], ink(TEXT, HEAD))
+        let _ = put(mut g, x, y + facts.len() + 1 + i, w, p.command[from..to], ink(look.text, look.head))
         from = to
     }
 }
@@ -484,51 +522,52 @@ fn state_name(s: u8) -> str {
 
 /// Draws one whole frame and records in `s` where the table is.
 pub fn draw(mut g: terminal.Grid, mut s: State) {
+    let look = if s.light { LIGHT } else { DARK }
     let w = g.cols
     let h = g.rows
     if w == 0 || h == 0 { return }
-    fill(mut g, 0, 0, w, h, BACK)
+    fill(mut g, look, 0, 0, w, h, look.back)
     let top: u64 = 0
     if w < 76 || h < 20 {
-        if h >= 8 { draw_strip(mut g, s, w); top = 3 }
+        if h >= 8 { draw_strip(mut g, look, s, w); top = 3 }
     } else {
         top = if h >= 34 { 12 } else if h >= 26 { 10 } else { 7 }
         if w >= 112 {
             let a = w * 38 / 100
             let b = w * 32 / 100
-            draw_cpu(mut g, s, 0, 0, a, top)
-            draw_memory(mut g, s, a + 1, 0, b, top)
-            draw_system(mut g, s, a + b + 2, 0, w - a - b - 2, top)
+            draw_cpu(mut g, look, s, 0, 0, a, top)
+            draw_memory(mut g, look, s, a + 1, 0, b, top)
+            draw_system(mut g, look, s, a + b + 2, 0, w - a - b - 2, top)
         } else {
             let a = w / 2
-            draw_cpu(mut g, s, 0, 0, a, top)
-            draw_memory(mut g, s, a + 1, 0, w - a - 1, top)
+            draw_cpu(mut g, look, s, 0, 0, a, top)
+            draw_memory(mut g, look, s, a + 1, 0, w - a - 1, top)
         }
     }
-    draw_table(mut g, mut s, top, w, less(h, top + 1))
-    draw_keys(mut g, s, h - 1, w)
+    draw_table(mut g, look, mut s, top, w, less(h, top + 1))
+    draw_keys(mut g, look, s, h - 1, w)
     match s.mode {
         .Kill => {
             let n = s.targets().len()
             let title = if n == 1 && s.current() is .Some(i) { "Signal to ${s.snap.procs[i].name}" } else { "Signal to ${n} processes" }
             let items: Vec<str> = []
             for x in signals() { items.push(x.name.clone()) }
-            draw_menu(mut g, title, items, s.choice)
+            draw_menu(mut g, look, title, items, s.choice)
         },
         .SortMenu => {
             let items: Vec<str> = []
             for x in SORTS { items.push(x.label()) }
-            draw_menu(mut g, "Order by", items, s.choice)
+            draw_menu(mut g, look, "Order by", items, s.choice)
         },
         .Help => {
-            let (x, y, pw, ph) = popup(mut g, 60, HELP.len() + 2, "Keys")
+            let (x, y, pw, ph) = popup(mut g, look, 60, HELP.len() + 2, "Keys")
             for i in 0..HELP.len() {
                 if i >= ph { break }
-                let _ = put(mut g, x, y + i, 15, HELP[i].0, bold(ACCENT, HEAD))
-                if pw > 16 { let _ = put(mut g, x + 16, y + i, pw - 16, HELP[i].1, ink(TEXT, HEAD)) }
+                let _ = put(mut g, x, y + i, 15, HELP[i].0, bold(look.accent, look.head))
+                if pw > 16 { let _ = put(mut g, x + 16, y + i, pw - 16, HELP[i].1, ink(look.text, look.head)) }
             }
         },
-        .Details => { if s.current() is .Some(i) { draw_details(mut g, s.snap.procs[i]) } },
+        .Details => { if s.current() is .Some(i) { draw_details(mut g, look, s.snap.procs[i]) } },
         _ => {},
     }
 }

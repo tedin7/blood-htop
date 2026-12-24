@@ -31,6 +31,8 @@ pub struct Snapshot {
     cpu_known: bool = false
     /// They did not, and the idle clocks cannot be read either.
     cpu_hidden: bool = false
+    /// `/proc/stat` stands still: a stand-in for one the system hides. Its neighbours are not to be trusted.
+    stand_in: bool = false
     memory: Memory = Memory {}
     load: Vec<str> = []
     uptime: u64 = 0
@@ -38,13 +40,16 @@ pub struct Snapshot {
     threads: u64 = 0
     net: Flow = Flow {}
     disk: Flow = Flow {}
+    net_known: bool = false
+    /// From the disks, or from what the processes read and wrote where the disks are hidden.
+    disk_known: bool = false
     /// Degrees Celsius, 0 when the machine does not say.
     temperature: u64 = 0
     host: str = ""
     kernel: str = ""
 }
 
-struct Known { start: u64, ticks: u64, name: str, user: str, command: str }
+struct Known { start: u64, ticks: u64, io: Flow, name: str, user: str, command: str }
 
 /// How long each processor had slept, in microseconds, at the time `at`.
 struct Slept { at: u64, cores: Vec<u64> }
@@ -175,6 +180,7 @@ pub fn Sampler.take(mut s: Sampler, now: u64) -> Snapshot needs { std.sys.Fs } {
         if i == 0 { out.cpu = use_now; span = total } else { out.cores.push(use_now) }
     }
     out.cpu_known = span > 0
+    out.stand_in = !first && span == 0
     if span > 0 && !first {
         s.slept.clear()
     } else {
@@ -200,8 +206,14 @@ pub fn Sampler.take(mut s: Sampler, now: u64) -> Snapshot needs { std.sys.Fs } {
     if s.temperature_file.len() > 0 {
         out.temperature = num(read(mut s.buf, s.temperature_file).trim()) / 1000
     }
-    let net = parse_net(read(mut s.buf, "${r}/net/dev"))
-    let disk = parse_disks(read(mut s.buf, "${r}/diskstats"))
+    let net_text = read(mut s.buf, "${r}/net/dev")
+    out.net_known = !net_text.is_empty()
+    let net = parse_net(net_text)
+    let disk_text = read(mut s.buf, "${r}/diskstats")
+    let by_process = disk_text.is_empty()
+    out.disk_known = !by_process
+    let disk = parse_disks(disk_text)
+    let moved = Flow {}
     if !first {
         out.net = Flow { a: per_second(net.a, s.net.a, elapsed), b: per_second(net.b, s.net.b, elapsed) }
         out.disk = Flow { a: per_second(disk.a, s.disk.a, elapsed), b: per_second(disk.b, s.disk.b, elapsed) }
@@ -217,12 +229,20 @@ pub fn Sampler.take(mut s: Sampler, now: u64) -> Snapshot needs { std.sys.Fs } {
         let pid = num(e.name)
         let old = s.known.remove(pid)
         let ticks: u64 = 0
+        let io = Flow {}
+        let io_before = Flow {}
+        if by_process {
+            let text = read(mut s.buf, "${dir}/io")
+            if !text.is_empty() { out.disk_known = true }
+            io = Flow { a: field(text, "read_bytes:") ?? 0, b: field(text, "write_bytes:") ?? 0 }
+        }
         let user = ""
         let command = ""
         let reuse = false
         if old is .Some(k) {
             if k.start == st.start {
                 ticks = less(st.ticks, k.ticks)
+                io_before = k.io
                 if k.name == st.name {
                     user = k.user.clone()
                     command = k.command.clone()
@@ -230,6 +250,8 @@ pub fn Sampler.take(mut s: Sampler, now: u64) -> Snapshot needs { std.sys.Fs } {
                 }
             }
         }
+        moved.a += less(io.a, io_before.a)
+        moved.b += less(io.b, io_before.b)
         if !reuse {
             let uid = field(read(mut s.buf, "${dir}/status"), "Uid:") ?? 0
             user = s.users.get_cloned(uid) ?? "${uid}"
@@ -245,13 +267,14 @@ pub fn Sampler.take(mut s: Sampler, now: u64) -> Snapshot needs { std.sys.Fs } {
         let rss = st.rss_pages * s.page_kib
         if st.state == 'R' { out.running += 1 }
         out.threads += st.threads
-        known.insert(pid, Known { start: st.start, ticks: st.ticks, name: st.name.clone(), user: user.clone(), command: command.clone() })
+        known.insert(pid, Known { start: st.start, ticks: st.ticks, io, name: st.name.clone(), user: user.clone(), command: command.clone() })
         out.procs.push(Proc {
             pid, ppid: st.ppid, user, state: st.state, priority: st.priority, nice: st.nice,
             threads: st.threads, ticks: st.ticks, start: st.start, virt: st.virt, rss,
             cpu, mem: per_mille(rss, out.memory.total), name: clean(std.bytes.of_str(st.name)), command, kernel: st.kernel,
         })
     }
+    if by_process && !first { out.disk = Flow { a: per_second(moved.a, 0, elapsed), b: per_second(moved.b, 0, elapsed) } }
     s.known = known
     s.cpus = cpus
     s.net = net

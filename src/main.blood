@@ -1,7 +1,7 @@
 /// `htop`: an interactive process viewer.
 namespace htop
 
-const VERSION: str = "0.1.1"
+const VERSION: str = "0.2.0"
 
 const USAGE: str = """
 htop, an interactive process viewer written in Blood
@@ -13,6 +13,7 @@ usage: htop [options]
   -u, --user NAME       only this user's processes
   -f, --filter TEXT     only processes that match TEXT
       --root DIR        read DIR/proc, DIR/sys and DIR/etc instead of this system's
+      --light, --dark   the look; otherwise it follows the terminal (L changes it)
       --once [COLSxROWS]  print one frame and exit
       --demo            show an invented machine
   -h, --help
@@ -24,11 +25,17 @@ pub extern service PrioritySys {
     fn set(which: i32, who: u32, value: i32) -> i32 fails { std.os.Errno } = "setpriority";
 }
 
+/// `sysinfo(2)`: the kernel's own load and uptime.
+pub extern service InfoSys {
+    fn read(@ptr mut out: [u64]) -> i32 fails { std.os.Errno } = "sysinfo";
+}
+
 struct Options {
     delay_ms: u64 = 1500
     root: str = ""
     demo: bool = false
     once: bool = false
+    look: Option<bool> = Option<bool>.None
     cols: u16 = 120
     rows: u16 = 36
     sort: Sort = Sort.Cpu
@@ -62,6 +69,7 @@ fn parse_options(args: Vec<str>) -> Options fails { Usage } {
         i += 1
         if a == "-t" || a == "--tree" { o.tree = true; continue }
         if a == "--demo" { o.demo = true; continue }
+        if a == "--light" || a == "--dark" { o.look = .Some(a == "--light"); continue }
         if a == "--once" {
             o.once = true
             if i < args.len() && frame_size(args[i]) is .Some(z) { o.cols = z.0; o.rows = z.1; i += 1 }
@@ -115,18 +123,35 @@ fn act(mut s: State, mut sampler: Sampler, sig: i32, by: Option<i64>) needs { st
     if by.is_none() && bad.is_empty() { s.tagged = Set.new() }
 }
 
-fn next(o: Options, mut sampler: Sampler, t: u64) -> Snapshot needs { std.sys.Fs } {
-    if o.demo { demo(t) } else { sampler.take(std.perf.now_ns()) }
+/// Load as the kernel counts it, in 65536ths.
+pub fn load_text(v: u64) -> str {
+    let c = (v * 100 + 32768) / 65536
+    "${c / 100}.${c / 10 % 10}${c % 10}"
 }
 
-fn once(o: Options, mut s: State, mut sampler: Sampler) needs { std.sys.Host } fails { std.sys.IoError } {
+fn next(o: Options, mut sampler: Sampler, t: u64) -> Snapshot needs { std.sys.Fs, InfoSys } {
+    if o.demo { return demo(t) }
+    let out = sampler.take(std.perf.now_ns())
+    if out.stand_in && o.root.is_empty() {
+        // struct sysinfo on 64 bits: uptime, three loads, then sizes; 112 bytes in all.
+        let info: [u64; 16] = [0; 16]
+        let ok = try { let _ = InfoSys.read(mut info)?; true } catch { std.os.Errno { .. } => false }
+        if ok {
+            out.uptime = info[0]
+            out.load = [load_text(info[1]), load_text(info[2]), load_text(info[3])]
+        }
+    }
+    out
+}
+
+fn once(o: Options, mut s: State, mut sampler: Sampler) needs { std.sys.Host, InfoSys } fails { std.sys.IoError } {
     if o.demo {
         for t in 0..160u64 { s.update(demo(t)) }
     } else {
-        s.update(sampler.take(std.perf.now_ns()))
+        s.update(next(o, mut sampler, 0))
         std.sys.Clock.sleep(std.time.millis(500))
         s.cpu_history = []
-        s.update(sampler.take(std.perf.now_ns()))
+        s.update(next(o, mut sampler, 0))
     }
     let u = terminal.Screen.from_caps(terminal.caps_from_env(), ui.tokens.Theme.Dark, o.cols, o.rows)
     draw(mut u.grid, mut s)
@@ -136,7 +161,7 @@ fn once(o: Options, mut s: State, mut sampler: Sampler) needs { std.sys.Host } f
 }
 
 fn interactive(o: Options, mut s: State, mut sampler: Sampler) -> u8
-    needs { std.sys.Host, std.sys.ProcSys, PrioritySys, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
+    needs { std.sys.Host, std.sys.ProcSys, PrioritySys, InfoSys, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
     let h = terminal.Host.open()
     if !h.is_tty() {
         let _ = terminal.Host.close(move h)
@@ -173,6 +198,7 @@ fn interactive(o: Options, mut s: State, mut sampler: Sampler) -> u8
                     else if kind == terminal.MOUSE_PRESS && button == 0 { s.click(col.to_u64(), row.to_u64()) }
                     Todo.None
                 },
+                .Background { light, .. } => { if !s.look_chosen { s.light = light }; Todo.None },
                 _ => .None,
             }
             match todo {
@@ -199,14 +225,14 @@ fn say(text: str) -> u8 needs { std.sys.Stdio } {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.sys.ProcSys, PrioritySys, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
+    provide { std.sys.Host, std.sys.ProcSys, PrioritySys, InfoSys, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
         let args = std.os.args()
         for a in args {
             if a == "-h" || a == "--help" { return say(USAGE) }
             if a == "-V" || a == "--version" { return say("htop ${VERSION} (Blood)\n") }
         }
         let o = parse_options(args) catch { Usage { why } => { std.sys.Stdio.eprintln("htop: ${why}\nTry htop --help."); return 2 } }
-        let s = State { sort: o.sort, tree: o.tree, user: o.user.clone(), filter: o.filter.clone(), demo: o.demo }
+        let s = State { sort: o.sort, tree: o.tree, user: o.user.clone(), filter: o.filter.clone(), demo: o.demo, light: o.look ?? false, look_chosen: o.look.is_some() }
         let sampler = Sampler.new(o.root)
         if o.once {
             try { once(o, mut s, mut sampler)?; 0 } catch { std.sys.IoError { .. } => 1 }
