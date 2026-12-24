@@ -1,0 +1,215 @@
+/// `htop`: an interactive process viewer.
+namespace htop
+
+const VERSION: str = "0.1.0"
+
+const USAGE: str = """
+htop, an interactive process viewer written in Blood
+
+usage: htop [options]
+  -d, --delay SECONDS   time between readings, 0.2 to 60 (default 1.5)
+  -s, --sort COLUMN     pid user nice virt res cpu mem time command
+  -t, --tree            start with the tree
+  -u, --user NAME       only this user's processes
+  -f, --filter TEXT     only processes that match TEXT
+      --root DIR        read DIR/proc, DIR/sys and DIR/etc instead of this system's
+      --once [COLSxROWS]  print one frame and exit
+      --demo            show an invented machine
+  -h, --help
+  -V, --version
+"""
+
+/// `setpriority(2)`, which std does not bind.
+pub extern service PrioritySys {
+    fn set(which: i32, who: u32, value: i32) -> i32 fails { std.os.Errno } = "setpriority";
+}
+
+struct Options {
+    delay_ms: u64 = 1500
+    root: str = ""
+    demo: bool = false
+    once: bool = false
+    cols: u16 = 120
+    rows: u16 = 36
+    sort: Sort = Sort.Cpu
+    tree: bool = false
+    user: str = ""
+    filter: str = ""
+}
+
+struct Usage { why: str }
+
+fn sort_named(name: str) -> Option<Sort> {
+    match name {
+        "pid" => .Some(.Pid), "user" => .Some(.User), "nice" => .Some(.Nice), "virt" => .Some(.Virt), "res" => .Some(.Res),
+        "cpu" => .Some(.Cpu), "mem" => .Some(.Mem), "time" => .Some(.Time), "command" => .Some(.Command), _ => .None,
+    }
+}
+
+/// `120x36`, each side from 1 to 1000.
+fn frame_size(s: str) -> Option<(u16, u16)> {
+    let p = s.split("x")
+    if p.len() != 2 || !digits(p[0]) || !digits(p[1]) || p[0].len() > 4 || p[1].len() > 4 { return .None }
+    let (c, r) = (num(p[0]), num(p[1]))
+    if c == 0 || r == 0 || c > 1000 || r > 1000 { .None } else { .Some((c.to_u16(), r.to_u16())) }
+}
+
+fn parse_options(args: Vec<str>) -> Options fails { Usage } {
+    let o = Options {}
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args[i].clone()
+        i += 1
+        if a == "-t" || a == "--tree" { o.tree = true; continue }
+        if a == "--demo" { o.demo = true; continue }
+        if a == "--once" {
+            o.once = true
+            if i < args.len() && frame_size(args[i]) is .Some(z) { o.cols = z.0; o.rows = z.1; i += 1 }
+            continue
+        }
+        let known = a == "-d" || a == "--delay" || a == "-s" || a == "--sort" || a == "-u" || a == "--user" || a == "-f" || a == "--filter" || a == "--root"
+        if !known { fail Usage { why: "unknown option ${a}" } }
+        if i >= args.len() { fail Usage { why: "${a} needs a value" } }
+        let v = args[i].clone()
+        i += 1
+        if a == "-d" || a == "--delay" {
+            let x = std.num.parse_f64(v) ?? 0.0
+            if !(x >= 0.2 && x <= 60.0) { fail Usage { why: "the delay goes from 0.2 to 60 seconds" } }
+            o.delay_ms = (x * 1000.0).to_u64()
+        } else if a == "-s" || a == "--sort" {
+            let .Some(by) = sort_named(lower(v)) else { fail Usage { why: "no column is called ${v}" } }
+            o.sort = by
+        } else if a == "-u" || a == "--user" { o.user = v }
+        else if a == "-f" || a == "--filter" { o.filter = v }
+        else { o.root = v }
+    }
+    o
+}
+
+fn errno_text(code: i32) -> str {
+    if code == 1 || code == 13 { "not allowed" } else if code == 3 { "already ended" } else { "error ${code}" }
+}
+
+/// Sends `sig`, or changes the priority by `by` when it is given, for every chosen process.
+fn act(mut s: State, mut sampler: Sampler, sig: i32, by: Option<i64>) needs { std.sys.Fs, std.sys.ProcSys, PrioritySys } {
+    // The numbers of another system, or invented ones, would name strangers here.
+    if !sampler.root.is_empty() || s.demo { s.message = "Only the processes of this system can be changed"; return }
+    let done: u64 = 0
+    let bad = ""
+    let list = s.targets()
+    for (pid, start) in list {
+        // The number may have gone to another process since the last reading.
+        if !sampler.same(pid, start) { bad = "${pid} already ended"; continue }
+        let code: i32 = if by is .Some(d) {
+            let nice: i64 = 0
+            for p in s.snap.procs { if p.pid == pid { nice = p.nice } }
+            let want = std.num.clamp<i64>(nice + d, -20, 19)
+            try { let _ = PrioritySys.set(0, pid.to_u32(), want.to_i32())?; 0 } catch { std.os.Errno { code } => code }
+        } else {
+            try { let _ = std.sys.ProcSys.send_signal(pid.to_i32(), sig)?; 0 } catch { std.os.Errno { code } => code }
+        }
+        if code == 0 { done += 1 } else { bad = "${pid} ${errno_text(code)}" }
+    }
+    let what = if by.is_some() { "Priority changed for" } else { "Signal ${sig} sent to" }
+    s.message = if bad.is_empty() { "${what} ${done} of ${list.len()}" } else { "${what} ${done} of ${list.len()}: ${bad}" }
+    if by.is_none() && bad.is_empty() { s.tagged = Set.new() }
+}
+
+fn next(o: Options, mut sampler: Sampler, t: u64) -> Snapshot needs { std.sys.Fs } {
+    if o.demo { demo(t) } else { sampler.take(std.perf.now_ns()) }
+}
+
+fn once(o: Options, mut s: State, mut sampler: Sampler) needs { std.sys.Host } fails { std.sys.IoError } {
+    if o.demo {
+        for t in 0..160u64 { s.update(demo(t)) }
+    } else {
+        s.update(sampler.take(std.perf.now_ns()))
+        std.sys.Clock.sleep(std.time.millis(500))
+        s.cpu_history = []
+        s.update(sampler.take(std.perf.now_ns()))
+    }
+    let u = terminal.Screen.from_caps(terminal.caps_from_env(), ui.tokens.Theme.Dark, o.cols, o.rows)
+    draw(mut u.grid, mut s)
+    let _ = u.present(1)
+    std.sys.Stdio.write_out(u.out.view_of())?
+    std.sys.Stdio.write_out("\x1b[0m\x1b[${o.rows};1H\n")?
+}
+
+fn interactive(o: Options, mut s: State, mut sampler: Sampler) -> u8
+    needs { std.sys.Host, std.sys.ProcSys, PrioritySys, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
+    let h = terminal.Host.open()
+    if !h.is_tty() {
+        let _ = terminal.Host.close(move h)
+        std.sys.Stdio.eprintln("htop: this is not a terminal; try --once")
+        return 1
+    }
+    let ws = h.size()
+    let u = terminal.Screen.from_caps(terminal.caps_from_env(), ui.tokens.Theme.Dark, std.num.max<u16>(ws.ws_col, 1), std.num.max<u16>(ws.ws_row, 1))
+    let input: [u8; 4096] = [0; 4096]
+    let period = o.delay_ms * 1_000_000
+    let t: u64 = 0
+    let rev: u64 = 0
+    if o.demo { for k in 0..160u64 { s.update(demo(k)) }; t = 160 } else { s.update(next(o, mut sampler, 0)) }
+    // The first rates come soon; from then on readings follow the chosen delay.
+    let due = h.now() + 300_000_000
+    let status: u8 = 0
+    let quit = false
+    while !quit {
+        draw(mut u.grid, mut s)
+        rev += 1
+        let n = u.present(rev)
+        if !h.show(mut u, n) { status = 1; break }
+        let got = h.read(u.wait_deadline(due), mut input)
+        if got < 0 { break }
+        u.keys_from_host(h)
+        loop {
+            let ev = u.read_event(input[0..got.to_u64()])
+            let todo: Todo = match ev {
+                .None => break,
+                .Key { code, mods, kind, .. } => if kind == terminal.KEY_RELEASE { .None } else { s.key(code, mods) },
+                .Mouse { kind, button, col, row, .. } => {
+                    if kind == terminal.MOUSE_SCROLL_UP { s.move_to(less(s.cursor, 3)) }
+                    else if kind == terminal.MOUSE_SCROLL_DOWN { s.move_to(s.cursor + 3) }
+                    else if kind == terminal.MOUSE_PRESS && button == 0 { s.click(col.to_u64(), row.to_u64()) }
+                    Todo.None
+                },
+                _ => .None,
+            }
+            match todo {
+                .Quit => { quit = true; break },
+                .Refresh => { u.dirty = true; due = h.now() },
+                .Signal { number } => { act(mut s, mut sampler, number, .None); due = h.now() + 200_000_000 },
+                .Nice { by } => { act(mut s, mut sampler, 0, .Some(by)); due = h.now() + 200_000_000 },
+                .None => {},
+            }
+        }
+        if !quit && h.now() >= due {
+            t += 1
+            if !s.paused { s.update(next(o, mut sampler, t)) }
+            due = h.now() + period
+        }
+    }
+    let _ = terminal.Host.close(move h)
+    status
+}
+
+/// Prints `text`; the answer is the exit status.
+fn say(text: str) -> u8 needs { std.sys.Stdio } {
+    try { std.sys.Stdio.write_out(text)?; 0 } catch { std.sys.IoError { .. } => 1 }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.sys.ProcSys, PrioritySys, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
+        let args = std.os.args()
+        for a in args {
+            if a == "-h" || a == "--help" { return say(USAGE) }
+            if a == "-V" || a == "--version" { return say("htop ${VERSION} (Blood)\n") }
+        }
+        let o = parse_options(args) catch { Usage { why } => { std.sys.Stdio.eprintln("htop: ${why}\nTry htop --help."); return 2 } }
+        let s = State { sort: o.sort, tree: o.tree, user: o.user.clone(), filter: o.filter.clone(), demo: o.demo }
+        let sampler = Sampler.new(o.root)
+        if o.once {
+            try { once(o, mut s, mut sampler)?; 0 } catch { std.sys.IoError { .. } => 1 }
+        } else { interactive(o, mut s, mut sampler) }
+    }
+}

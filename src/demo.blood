@@ -1,0 +1,56 @@
+/// An invented machine, for pictures and tests. Nothing here comes from a real system.
+namespace htop
+
+fn wave(t: u64, period: u64, low: u64, high: u64) -> u64 {
+    let p = t % period
+    let half = period / 2
+    let up = if p < half { p } else { period - p }
+    low + (high - low) * up / half
+}
+
+fn invented(pid: u64, ppid: u64, user: str, cpu: u64, rss: u64, ticks: u64, command: str) -> Proc {
+    let word = command.split(" ")[0].split("/")
+    let name = word[word.len() - 1].replace(":", "")
+    Proc {
+        pid, ppid, user: user.clone(), state: if cpu > 200 { 'R' } else { 'S' }, priority: 20, nice: if user == "backup" { 10 } else { 0 },
+        threads: 1 + rss / 90000, ticks, start: pid, virt: rss * 4, rss, cpu, mem: per_mille(rss, 33_554_432),
+        name, command: command.clone(), kernel: false,
+    }
+}
+
+/// The invented machine at its `t`-th reading.
+pub fn demo(t: u64) -> Snapshot {
+    let s = Snapshot { cpu_known: true, uptime: 412_922 + t, temperature: wave(t, 40, 46, 58), host: "demo", kernel: "6.12.8" }
+    s.memory = Memory { total: 33_554_432, free: 5_100_000, available: 33_554_432 - wave(t, 90, 13_900_000, 19_400_000), buffers: 431_000, cached: 6_500_000, shared: 116_000, swap_total: 8_388_608, swap_free: 7_864_320 }
+    for i in 0..8u64 { s.cores.push(std.num.min<u64>(wave(t * (i + 3) + i * 17, 46, 60 + i * 20, 360 + i * 85), 1000)) }
+    let sum: u64 = 0
+    for c in s.cores { sum += c }
+    s.cpu = sum / 8
+    s.load = ["1.42", "1.18", "0.95"]
+    s.net = Flow { a: wave(t, 14, 200_000, 2_400_000), b: wave(t, 22, 40_000, 610_000) }
+    s.disk = Flow { a: wave(t, 18, 0, 4_600_000), b: wave(t, 30, 90_000, 1_900_000) }
+    s.procs = [
+        invented(1, 0, "root", 0, 13_400, 41_200, "/usr/lib/systemd/systemd --system"),
+        invented(412, 1, "root", 12, 68_000, 72_350, "/usr/bin/containerd"),
+        invented(1480, 1, "postgres", wave(t, 20, 20, 90), 210_000, 261_080, "/usr/lib/postgresql/18/bin/postgres -D /var/lib/postgresql"),
+        invented(1481, 1480, "postgres", 4, 96_000, 134_400, "postgres: checkpointer"),
+        invented(1482, 1480, "postgres", wave(t, 16, 240, 560), 804_000, 1_112_110, "postgres: autovacuum worker"),
+        invented(1483, 1480, "postgres", 1, 61_000, 4_512, "postgres: walwriter"),
+        invented(1892, 1, "root", 0, 9_800, 1_844, "nginx: master process /usr/sbin/nginx"),
+        invented(1893, 1892, "nginx", wave(t, 12, 30, 120), 41_000, 16_102, "nginx: worker process"),
+        invented(1894, 1892, "nginx", wave(t, 18, 20, 90), 40_200, 14_015, "nginx: worker process"),
+        invented(2104, 1, "app", wave(t, 26, 120, 330), 1_270_000, 55_250, "/usr/bin/python3 -m app.server --port 8080"),
+        invented(2110, 2104, "app", wave(t, 14, 300, 910), 1_070_000, 42_411, "/usr/bin/python3 -m app.worker --queue mail"),
+        invented(2112, 2104, "app", wave(t, 22, 60, 240), 1_030_000, 34_833, "/usr/bin/python3 -m app.worker --queue images"),
+        invented(2541, 1, "app", wave(t, 30, 5, 70), 302_000, 6_214, "node /srv/app/dist/server.js"),
+        invented(2810, 1, "root", 0, 8_100, 18, "/usr/sbin/sshd -D"),
+        invented(2901, 2810, "guest", 0, 6_300, 41, "-zsh"),
+        invented(2950, 2901, "guest", 8, 5_200, 105, "htop"),
+        invented(3105, 1, "redis", wave(t, 10, 4, 28), 166_000, 1_244, "/usr/bin/redis-server 127.0.0.1:6379"),
+        invented(3412, 1, "backup", wave(t, 34, 0, 480), 92_000, 9_120, "/usr/bin/restic backup /srv --one-file-system"),
+        invented(3500, 1, "root", 1, 22_000, 610, "/usr/lib/systemd/systemd-journald"),
+        invented(3511, 1, "root", 0, 11_000, 95, "/usr/sbin/cron -f"),
+    ]
+    for p in s.procs { s.threads += p.threads; if p.state == 'R' { s.running += 1 } }
+    s
+}

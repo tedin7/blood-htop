@@ -1,0 +1,298 @@
+/// What is on screen and how keys change it. No reading, no drawing.
+namespace htop
+
+@derive(Copy, std.Eq, std.Show)
+pub enum Sort { Pid, User, Nice, Virt, Res, Cpu, Mem, Time, Command }
+
+pub const SORTS: [Sort; 9] = [.Pid, .User, .Nice, .Virt, .Res, .Cpu, .Mem, .Time, .Command]
+
+pub fn Sort.label(s: Sort) -> str {
+    match s {
+        .Pid => "PID", .User => "USER", .Nice => "NI", .Virt => "VIRT", .Res => "RES",
+        .Cpu => "CPU%", .Mem => "MEM%", .Time => "TIME", .Command => "COMMAND",
+    }
+}
+
+@derive(Copy, std.Eq, std.Show)
+pub enum Mode { Normal, Filter, Kill, SortMenu, Help, Details }
+
+/// What the loop must do after a key.
+@derive(Copy, std.Eq, std.Show)
+pub enum Todo { None, Quit, Refresh, Signal { number: i32 }, Nice { by: i64 } }
+
+pub struct Sig { number: i32, name: str }
+
+pub struct Row { at: u64, prefix: str }
+
+pub struct State {
+    snap: Snapshot = Snapshot {}
+    rows: Vec<Row> = []
+    cpu_history: Vec<u64> = []
+    mem_history: Vec<u64> = []
+    sort: Sort = Sort.Cpu
+    /// The other way round from the usual order of the column.
+    reversed: bool = false
+    tree: bool = false
+    kernel_threads: bool = false
+    filter: str = ""
+    user: str = ""
+    selected: u64 = 0
+    cursor: u64 = 0
+    top: u64 = 0
+    /// Rows of the table at the last drawing, and where it was drawn, for paging and the mouse.
+    page: u64 = 10
+    table_y: u64 = 0
+    columns: Vec<(u64, Sort)> = []
+    tagged: Set<u64> = Set.new()
+    mode: Mode = Mode.Normal
+    choice: u64 = 0
+    paused: bool = false
+    /// The machine shown is invented.
+    demo: bool = false
+    message: str = ""
+}
+
+const HISTORY: u64 = 400
+
+fn remember(mut v: Vec<u64>, x: u64) {
+    v.push(x)
+    if v.len() > HISTORY * 2 { v = v.slice(HISTORY, v.len()) }
+}
+
+pub fn State.update(mut s: State, move snap: Snapshot) {
+    remember(mut s.cpu_history, snap.cpu)
+    remember(mut s.mem_history, per_mille(snap.memory.used(), snap.memory.total))
+    s.snap = snap
+    s.arrange()
+}
+
+fn order<T: std.Ord>(a: T, b: T) -> Ordering { std.Ord.cmp(a, b) }
+
+/// Numbers that say how much run from the largest, names and process numbers from the smallest.
+pub fn compare(a: Proc, b: Proc, by: Sort, reversed: bool) -> Ordering {
+    let o = match by {
+        .Pid => order(a.pid, b.pid),
+        .User => order(a.user, b.user),
+        .Nice => order(a.nice, b.nice),
+        .Virt => order(b.virt, a.virt),
+        .Res => order(b.rss, a.rss),
+        .Cpu => order(b.cpu, a.cpu),
+        .Mem => order(b.mem, a.mem).then(order(b.rss, a.rss)),
+        .Time => order(b.ticks, a.ticks),
+        .Command => order(a.command, b.command),
+    }
+    (if reversed { o.reverse() } else { o }).then(order(a.pid, b.pid))
+}
+
+fn lower(s: str) -> str {
+    let b = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        b.push_byte(if c >= 'A' && c <= 'Z' { c + 32 } else { c })
+    }
+    std.text.from_utf8_lossy(b.view_of())
+}
+
+fn State.wants(s: State, p: Proc, needle: str) -> bool {
+    if p.kernel && !s.kernel_threads { return false }
+    if !s.user.is_empty() && p.user != s.user { return false }
+    needle.is_empty() || lower(p.command).contains(needle) || lower(p.user).contains(needle) || "${p.pid}" == needle
+}
+
+/// Rebuilds the rows after a new reading or a change of order or filter, keeping the selection on its process.
+pub fn State.arrange(mut s: State) {
+    let needle = lower(s.filter)
+    let list: Vec<u64> = []
+    for i in 0..s.snap.procs.len() { if s.wants(s.snap.procs[i], needle) { list.push(i) } }
+    let by = s.sort
+    let rev = s.reversed
+    list.sort_by { a, b => compare(s.snap.procs[a], s.snap.procs[b], by, rev) }
+    let rows: Vec<Row> = []
+    if s.tree {
+        let here: Set<u64> = Set.new()
+        for i in list { let _ = here.insert(s.snap.procs[i].pid) }
+        let children: Map<u64, Vec<u64>> = Map.new()
+        // A stack of (process, depth prefix, whether the last child); roots have no branch drawn.
+        let stack: Vec<(u64, str, bool, bool)> = []
+        let roots: Vec<u64> = []
+        for i in list {
+            let p = s.snap.procs[i].ppid
+            if p != s.snap.procs[i].pid && here.contains(p) {
+                let kids = children.remove(p) ?? []
+                kids.push(i)
+                children.insert(p, kids)
+            } else { roots.push(i) }
+        }
+        for k in 0..roots.len() { stack.push((roots[roots.len() - 1 - k], "", true, true)) }
+        while stack.len() > 0 {
+            let (i, lead, last, root) = stack.pop() catch { NotFound {} => break }
+            let prefix = if root { "" } else if last { "${lead}╰─ " } else { "${lead}├─ " }
+            let below = if root { "" } else if last { "${lead}   " } else { "${lead}│  " }
+            rows.push(Row { at: i, prefix })
+            let kids = children.remove(s.snap.procs[i].pid) ?? []
+            for k in 0..kids.len() {
+                stack.push((kids[kids.len() - 1 - k], below.clone(), k == 0, false))
+            }
+        }
+    } else {
+        for i in list { rows.push(Row { at: i, prefix: "" }) }
+    }
+    s.rows = rows
+    // Until the user moves, the cursor stays on the first row rather than on its process.
+    if s.selected != 0 {
+        for i in 0..s.rows.len() {
+            if s.snap.procs[s.rows[i].at].pid == s.selected { s.cursor = i; return }
+        }
+    }
+    s.cursor = std.num.min<u64>(s.cursor, less(s.rows.len(), 1))
+    if s.selected != 0 { s.follow() }
+}
+
+fn State.follow(mut s: State) {
+    s.selected = if s.cursor < s.rows.len() { s.snap.procs[s.rows[s.cursor].at].pid } else { 0 }
+}
+
+pub fn State.move_to(mut s: State, row: u64) {
+    s.cursor = std.num.min<u64>(row, less(s.rows.len(), 1))
+    s.follow()
+}
+
+/// Index in `snap.procs` of the process under the cursor.
+pub fn State.current(s: State) -> Option<u64> {
+    if s.cursor < s.rows.len() { .Some(s.rows[s.cursor].at) } else { .None }
+}
+
+/// The tagged processes, else the one under the cursor, each with its start time.
+pub fn State.targets(s: State) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    if s.tagged.len() > 0 {
+        for p in s.snap.procs { if s.tagged.contains(p.pid) { out.push((p.pid, p.start)) } }
+    } else if s.current() is .Some(i) {
+        out.push((s.snap.procs[i].pid, s.snap.procs[i].start))
+    }
+    out
+}
+
+pub fn State.sort_by(mut s: State, by: Sort) {
+    if s.sort == by { s.reversed = !s.reversed } else { s.sort = by; s.reversed = false }
+    s.selected = 0
+    s.cursor = 0
+    s.top = 0
+    s.arrange()
+}
+
+pub fn signals() -> Vec<Sig> {
+    [
+        Sig { number: 15, name: "TERM   ask it to end" },
+        Sig { number: 9, name: "KILL   end it now" },
+        Sig { number: 2, name: "INT    as Ctrl-C" },
+        Sig { number: 1, name: "HUP    hang up, often reload" },
+        Sig { number: 3, name: "QUIT   end and dump core" },
+        Sig { number: 19, name: "STOP   pause" },
+        Sig { number: 18, name: "CONT   resume" },
+        Sig { number: 10, name: "USR1" },
+        Sig { number: 12, name: "USR2" },
+    ]
+}
+
+fn sort_index(by: Sort) -> u64 {
+    for i in 0..SORTS.len() { if SORTS[i] == by { return i } }
+    0
+}
+
+fn State.menu_key(mut s: State, code: u32, len: u64) -> bool {
+    if code == terminal.KEY_UP { s.choice = less(s.choice, 1); return false }
+    if code == terminal.KEY_DOWN { s.choice = std.num.min<u64>(s.choice + 1, len - 1); return false }
+    if code == terminal.KEY_ESCAPE || code == 'q' { s.mode = .Normal; return false }
+    code == terminal.KEY_ENTER
+}
+
+/// Applies one key press.
+pub fn State.key(mut s: State, code: u32, mods: u8) -> Todo {
+    s.message = ""
+    if (mods & terminal.MOD_CTRL) != 0 {
+        return if code == 'c' { .Quit } else if code == 'l' { .Refresh } else { .None }
+    }
+    match s.mode {
+        .Filter => {
+            if code == terminal.KEY_ENTER { s.mode = .Normal }
+            else if code == terminal.KEY_ESCAPE { s.mode = .Normal; s.filter = ""; s.arrange() }
+            else if code == terminal.KEY_BACKSPACE {
+                let n = s.filter.len()
+                if n > 0 { s.filter = s.filter[0..s.filter.floor_char_boundary(n - 1)].clone(); s.arrange() }
+            } else if code == terminal.KEY_UP { s.move_to(less(s.cursor, 1)) }
+            else if code == terminal.KEY_DOWN { s.move_to(s.cursor + 1) }
+            else if code >= 32 && code != 127 && !(code >= 0xe000 && code <= 0xf8ff) && code < 0x110000 {
+                s.filter.push(std.text.from_scalar(code))
+                s.cursor = 0
+                s.selected = 0
+                s.arrange()
+            }
+            return .None
+        },
+        .Kill => {
+            let list = signals()
+            if s.menu_key(code, list.len()) { s.mode = .Normal; return .Signal { number: list[s.choice].number } }
+            return .None
+        },
+        .SortMenu => {
+            if s.menu_key(code, SORTS.len()) {
+                s.mode = .Normal
+                if s.sort != SORTS[s.choice] { s.sort_by(SORTS[s.choice]) }
+            }
+            return .None
+        },
+        .Help | .Details => { s.mode = .Normal; return .None },
+        .Normal => {},
+    }
+    if code == 'q' || code == terminal.KEY_F1 + 9 { return .Quit }
+    if code == terminal.KEY_UP { s.move_to(less(s.cursor, 1)) }
+    else if code == terminal.KEY_DOWN { s.move_to(s.cursor + 1) }
+    else if code == terminal.KEY_PAGE_UP { s.move_to(less(s.cursor, s.page)) }
+    else if code == terminal.KEY_PAGE_DOWN { s.move_to(s.cursor + s.page) }
+    else if code == terminal.KEY_HOME || code == 'g' { s.move_to(0) }
+    else if code == terminal.KEY_END || code == 'G' { s.move_to(s.rows.len()) }
+    else if code == '/' || code == terminal.KEY_F1 + 2 || code == terminal.KEY_F1 + 3 { s.mode = .Filter }
+    else if code == 't' || code == terminal.KEY_F1 + 4 { s.tree = !s.tree; s.arrange() }
+    else if code == 's' || code == terminal.KEY_F1 + 5 { s.mode = .SortMenu; s.choice = sort_index(s.sort) }
+    else if code == 'P' { s.sort_by(.Cpu) }
+    else if code == 'M' { s.sort_by(.Mem) }
+    else if code == 'T' { s.sort_by(.Time) }
+    else if code == 'N' { s.sort_by(.Pid) }
+    else if code == 'I' { let by = s.sort; s.sort_by(by) }
+    else if code == 'K' { s.kernel_threads = !s.kernel_threads; s.arrange() }
+    else if code == 'u' {
+        if !s.user.is_empty() { s.user = "" }
+        else if s.current() is .Some(i) { s.user = s.snap.procs[i].user.clone() }
+        s.arrange()
+    }
+    else if code == ' ' {
+        if s.current() is .Some(i) {
+            let pid = s.snap.procs[i].pid
+            if !s.tagged.remove(pid) { let _ = s.tagged.insert(pid) }
+            s.move_to(s.cursor + 1)
+        }
+    }
+    else if code == 'U' { s.tagged = Set.new() }
+    else if code == 'z' { s.paused = !s.paused }
+    else if (code == 'k' || code == terminal.KEY_F1 + 8) && s.rows.len() > 0 { s.follow(); s.mode = .Kill; s.choice = 0 }
+    else if code == terminal.KEY_ENTER && s.rows.len() > 0 { s.follow(); s.mode = .Details }
+    else if code == '?' || code == 'h' || code == terminal.KEY_F1 { s.mode = .Help }
+    else if code == ']' || code == terminal.KEY_F1 + 7 { return .Nice { by: 1 } }
+    else if code == '[' || code == terminal.KEY_F1 + 6 { return .Nice { by: -1 } }
+    else if code == terminal.KEY_ESCAPE { s.filter = ""; s.user = ""; s.arrange() }
+    .None
+}
+
+/// A left click: on a title it sorts, on a row it selects.
+pub fn State.click(mut s: State, col: u64, row: u64) {
+    if s.mode != .Normal && s.mode != .Filter { s.mode = .Normal; return }
+    if s.table_y == 0 { return }
+    if row + 1 == s.table_y {
+        let hit: Option<Sort> = .None
+        for (x, by) in s.columns { if col >= x { hit = .Some(by) } }
+        if hit is .Some(by) { s.sort_by(by) }
+    } else if row >= s.table_y && row < s.table_y + s.page && s.top + row - s.table_y < s.rows.len() {
+        s.move_to(s.top + row - s.table_y)
+    }
+}

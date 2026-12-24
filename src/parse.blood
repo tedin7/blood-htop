@@ -1,0 +1,211 @@
+/// Readers for the text files of `/proc`. They take text and never touch the disk.
+/// A line that is not in the expected form is skipped or reads as zero, never a trap.
+namespace htop
+
+/// `a - b`, or 0 when a counter went backwards.
+pub fn less(a: u64, b: u64) -> u64 { if a > b { a - b } else { 0 } }
+
+/// `part` of `whole` in thousandths, at most 1000.
+pub fn per_mille(part: u64, whole: u64) -> u64 {
+    if whole == 0 { return 0 }
+    if part >= whole { return 1000 }
+    if part > 1_000_000_000_000 { part / (whole / 1000) } else { part * 1000 / whole }
+}
+
+pub fn num(s: str) -> u64 { std.num.parse_u64(s) ?? 0 }
+
+/// The words of `s`, split at spaces and tabs.
+pub fn words(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    let n = s.len()
+    for i in 0..=n {
+        if i == n || s.byte(i) == ' ' || s.byte(i) == '\t' || s.byte(i) == '\n' {
+            if i > from { out.push(s[from..i].clone()) }
+            from = i + 1
+        }
+    }
+    out
+}
+
+fn word(w: Vec<str>, i: u64) -> u64 { if i < w.len() { num(w[i]) } else { 0 } }
+
+/// Time one processor spent, in clock ticks since boot.
+@derive(Copy, std.Eq, std.Show)
+pub struct Times { busy: u64 = 0, total: u64 = 0 }
+
+/// The `cpu` lines of `/proc/stat`: the sum first, then one for each processor.
+pub fn parse_cpus(text: str) -> Vec<Times> {
+    let out: Vec<Times> = []
+    for l in text.split("\n") {
+        if !l.starts_with("cpu") { continue }
+        let w = words(l)
+        // user nice system idle iowait irq softirq steal; guest time is already inside user.
+        let idle = word(w, 4) + word(w, 5)
+        let busy = word(w, 1) + word(w, 2) + word(w, 3) + word(w, 6) + word(w, 7) + word(w, 8)
+        out.push(Times { busy, total: busy + idle })
+    }
+    out
+}
+
+/// Sizes in KiB.
+@derive(Copy, std.Eq, std.Show)
+pub struct Memory {
+    total: u64 = 0
+    free: u64 = 0
+    available: u64 = 0
+    buffers: u64 = 0
+    cached: u64 = 0
+    shared: u64 = 0
+    swap_total: u64 = 0
+    swap_free: u64 = 0
+}
+
+/// What programs hold and could not be given back at once.
+pub fn Memory.used(m: Memory) -> u64 {
+    if m.available > 0 { less(m.total, m.available) } else { less(m.total, m.free + m.buffers + m.cached) }
+}
+
+pub fn parse_memory(text: str) -> Memory {
+    let m = Memory {}
+    for l in text.split("\n") {
+        let w = words(l)
+        if w.len() < 2 { continue }
+        let v = num(w[1])
+        let k = w[0].clone()
+        if k == "MemTotal:" { m.total = v }
+        else if k == "MemFree:" { m.free = v }
+        else if k == "MemAvailable:" { m.available = v }
+        else if k == "Buffers:" { m.buffers = v }
+        else if k == "Cached:" || k == "SReclaimable:" { m.cached += v }
+        else if k == "Shmem:" { m.shared = v }
+        else if k == "SwapTotal:" { m.swap_total = v }
+        else if k == "SwapFree:" { m.swap_free = v }
+    }
+    m
+}
+
+/// One process as `/proc/PID/stat` tells it.
+pub struct Stat {
+    name: str
+    state: u8
+    ppid: u64
+    ticks: u64
+    priority: i64
+    nice: i64
+    threads: u64
+    start: u64
+    virt: u64
+    rss_pages: u64
+    kernel: bool
+}
+
+/// The name sits in brackets and may itself hold spaces and brackets, so the last `)` ends it.
+pub fn parse_stat(text: str) -> Option<Stat> {
+    let open = text.find("(") catch { NotFound {} => return .None }
+    let n = text.len()
+    let shut = n
+    while shut > open && text.byte(shut - 1) != ')' { shut -= 1 }
+    if shut <= open + 1 || shut + 2 > n { return .None }
+    let w = words(text[shut..n])
+    if w.len() < 22 { return .None }
+    let flags = num(w[6])
+    .Some(Stat {
+        name: text[open + 1..shut - 1].clone(),
+        state: w[0].byte(0),
+        ppid: num(w[1]),
+        ticks: num(w[11]) + num(w[12]),
+        priority: std.num.parse_i64(w[15]) ?? 0,
+        nice: std.num.parse_i64(w[16]) ?? 0,
+        threads: num(w[17]),
+        start: num(w[19]),
+        virt: num(w[20]) / 1024,
+        rss_pages: num(w[21]),
+        kernel: (flags & 0x0020_0000) != 0,
+    })
+}
+
+/// The first number after `key` at the start of a line (`Uid:` in `/proc/PID/status`).
+pub fn field(text: str, key: str) -> Option<u64> {
+    for l in text.split("\n") {
+        if l.starts_with(key) {
+            let w = words(l[key.len()..l.len()])
+            return if w.len() > 0 { .Some(num(w[0])) } else { .None }
+        }
+    }
+    .None
+}
+
+/// Bytes in and out, or read and written, since boot.
+@derive(Copy, std.Eq, std.Show)
+pub struct Flow { a: u64 = 0, b: u64 = 0 }
+
+fn is_virtual_link(name: str) -> bool {
+    name == "lo" || name.starts_with("veth") || name.starts_with("br-") || name.starts_with("docker")
+        || name.starts_with("virbr") || name.starts_with("tap") || name.starts_with("fwbr")
+        || name.starts_with("fwpr") || name.starts_with("fwln") || name.starts_with("vmbr")
+}
+
+/// Traffic of the real network cards: bridges and container links would count it twice.
+pub fn parse_net(text: str) -> Flow {
+    let f = Flow {}
+    for l in text.split("\n") {
+        let c = l.find(":") catch { NotFound {} => continue }
+        if is_virtual_link(l[0..c].trim()) { continue }
+        let w = words(l[c + 1..l.len()])
+        f.a += word(w, 0)
+        f.b += word(w, 8)
+    }
+    f
+}
+
+fn digits(s: str) -> bool {
+    for i in 0..s.len() { if s.byte(i) < '0' || s.byte(i) > '9' { return false } }
+    s.len() > 0
+}
+
+/// Whether a block device is a whole disk, not a partition or a layer on top of one.
+pub fn is_disk(name: str) -> bool {
+    if name.starts_with("sd") || name.starts_with("vd") || name.starts_with("hd") || name.starts_with("xvd") {
+        let last = name.byte(name.len() - 1)
+        return last < '0' || last > '9'
+    }
+    if name.starts_with("nvme") { return name.contains("n") && !name[4..name.len()].contains("p") }
+    name.starts_with("mmcblk") && digits(name[6..name.len()])
+}
+
+/// Bytes read from and written to whole disks. The file counts sectors of 512 bytes.
+pub fn parse_disks(text: str) -> Flow {
+    let f = Flow {}
+    for l in text.split("\n") {
+        let w = words(l)
+        if w.len() < 10 || !is_disk(w[2]) { continue }
+        f.a += num(w[5]) * 512
+        f.b += num(w[9]) * 512
+    }
+    f
+}
+
+/// User names by number, from `/etc/passwd`.
+pub fn parse_users(text: str) -> Map<u64, str> {
+    let m: Map<u64, str> = Map.new()
+    for l in text.split("\n") {
+        let p = l.split(":")
+        if p.len() > 2 && !m.contains(num(p[2])) { m.insert(num(p[2]), p[0].clone()) }
+    }
+    m
+}
+
+/// A command line on one line: the zero bytes between arguments become spaces, and control
+/// characters go, since a process chooses this text and it must not reach the terminal raw.
+pub fn clean(raw: [u8]) -> str {
+    let end = raw.len()
+    while end > 0 && (raw[end - 1] == 0 || raw[end - 1] == '\n') { end -= 1 }
+    let b = std.bytes.Bytes.with_capacity(end)
+    for i in 0..end {
+        let c = raw[i]
+        b.push_byte(if c < 32 || c == 127 { 32 } else { c })
+    }
+    let s = std.text.from_utf8_lossy(b.view_of())
+    if terminal.has_term_hazard(s) { terminal.sanitize(s) } else { s }
+}

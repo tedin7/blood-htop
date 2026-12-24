@@ -1,0 +1,199 @@
+/// Takes a reading of the machine and turns counters into rates against the reading before.
+namespace htop
+
+pub struct Proc {
+    pid: u64
+    ppid: u64
+    user: str
+    state: u8
+    priority: i64
+    nice: i64
+    threads: u64
+    ticks: u64
+    start: u64
+    virt: u64
+    rss: u64
+    /// Tenths of a percent of one processor, so 1000 is one processor in full use.
+    cpu: u64
+    /// Tenths of a percent of the memory.
+    mem: u64
+    name: str
+    command: str
+    kernel: bool
+}
+
+/// One reading. Processor use is in thousandths, sizes in KiB, flows in bytes a second.
+pub struct Snapshot {
+    procs: Vec<Proc> = []
+    cpu: u64 = 0
+    cores: Vec<u64> = []
+    /// Whether the processor counters moved since the last reading.
+    cpu_known: bool = false
+    /// They did not: the kernel hides them (Android, some containers).
+    cpu_hidden: bool = false
+    memory: Memory = Memory {}
+    load: Vec<str> = []
+    uptime: u64 = 0
+    running: u64 = 0
+    threads: u64 = 0
+    net: Flow = Flow {}
+    disk: Flow = Flow {}
+    /// Degrees Celsius, 0 when the machine does not say.
+    temperature: u64 = 0
+    host: str = ""
+    kernel: str = ""
+}
+
+struct Known { start: u64, ticks: u64, name: str, user: str, command: str }
+
+pub struct Sampler {
+    root: str
+    users: Map<u64, str>
+    known: Map<u64, Known>
+    cpus: Vec<Times>
+    net: Flow
+    disk: Flow
+    at: u64
+    page_kib: u64
+    temperature_file: str
+    buf: std.bytes.Bytes
+}
+
+const TICKS_PER_SECOND: u64 = 100
+
+fn read(mut buf: std.bytes.Bytes, path: str) -> str needs { std.sys.Fs } {
+    buf.clear()
+    let ok = try { std.sys.Fs.read_into(path, mut buf)?; true } catch { std.sys.IoError { .. } => false }
+    if ok { std.text.from_utf8_lossy(buf.view_of()) } else { "" }
+}
+
+/// The sensor of the processor: a thermal zone named after it, else a known hwmon chip.
+fn find_temperature(root: str, mut buf: std.bytes.Bytes) -> str needs { std.sys.Fs } {
+    for base in ["thermal", "hwmon"] {
+        let dir = "${root}/sys/class/${base}"
+        let entries = try { std.sys.Fs.list(dir)? } catch { std.sys.IoError { .. } => [] }
+        for e in entries {
+            let zone = base == "thermal"
+            let leaf = if zone { "type" } else { "name" }
+            let kind = read(mut buf, "${dir}/${e.name}/${leaf}").trim().clone()
+            if zone && (kind.starts_with("x86_pkg") || kind.starts_with("cpu") || kind.starts_with("soc")) {
+                return "${dir}/${e.name}/temp"
+            }
+            if !zone && (kind == "coretemp" || kind == "k10temp" || kind == "zenpower" || kind == "cpu_thermal") {
+                return "${dir}/${e.name}/temp1_input"
+            }
+        }
+    }
+    ""
+}
+
+/// `root` is empty for this machine, or a folder that holds the `proc`, `sys` and `etc` of another.
+pub fn Sampler.new(root: str) -> Sampler needs { std.sys.Fs } {
+    let buf = std.bytes.Bytes.with_capacity(16384)
+    let users = parse_users(read(mut buf, "${root}/etc/passwd"))
+    let page = field(read(mut buf, "${root}/proc/self/smaps"), "KernelPageSize:") ?? 4
+    let temperature_file = find_temperature(root, mut buf)
+    Sampler {
+        root: root.clone(), users, known: Map.new(), cpus: [], net: Flow {}, disk: Flow {}, at: 0,
+        page_kib: if page == 0 { 4 } else { page }, temperature_file, buf,
+    }
+}
+
+fn per_second(now: u64, before: u64, elapsed_ns: u64) -> u64 {
+    let ms = elapsed_ns / 1_000_000
+    if ms == 0 { 0 } else { less(now, before) * 1000 / ms }
+}
+
+fn is_pid(s: str) -> bool { digits(s) }
+
+/// Reads everything once. `now` is a monotonic clock in nanoseconds.
+pub fn Sampler.take(mut s: Sampler, now: u64) -> Snapshot needs { std.sys.Fs } {
+    let r = "${s.root}/proc"
+    let out = Snapshot {}
+    let elapsed = less(now, s.at)
+    let first = s.at == 0
+
+    let cpus = parse_cpus(read(mut s.buf, "${r}/stat"))
+    let span: u64 = 0
+    for i in 0..cpus.len() {
+        let old = if i < s.cpus.len() { s.cpus[i] } else { Times {} }
+        let total = less(cpus[i].total, old.total)
+        let use_now = per_mille(less(cpus[i].busy, old.busy), total)
+        if i == 0 { out.cpu = use_now; span = total } else { out.cores.push(use_now) }
+    }
+    out.cpu_known = span > 0
+    out.cpu_hidden = !first && span == 0
+    let n_cores = std.num.max<u64>(out.cores.len(), 1)
+
+    out.memory = parse_memory(read(mut s.buf, "${r}/meminfo"))
+    out.load = words(read(mut s.buf, "${r}/loadavg"))
+    out.uptime = num(read(mut s.buf, "${r}/uptime").split(".")[0])
+    out.host = clean(read(mut s.buf, "${r}/sys/kernel/hostname"))
+    out.kernel = clean(read(mut s.buf, "${r}/sys/kernel/osrelease"))
+    if s.temperature_file.len() > 0 {
+        out.temperature = num(read(mut s.buf, s.temperature_file).trim()) / 1000
+    }
+    let net = parse_net(read(mut s.buf, "${r}/net/dev"))
+    let disk = parse_disks(read(mut s.buf, "${r}/diskstats"))
+    if !first {
+        out.net = Flow { a: per_second(net.a, s.net.a, elapsed), b: per_second(net.b, s.net.b, elapsed) }
+        out.disk = Flow { a: per_second(disk.a, s.disk.a, elapsed), b: per_second(disk.b, s.disk.b, elapsed) }
+    }
+
+    let known: Map<u64, Known> = Map.new()
+    let entries = try { std.sys.Fs.list(r)? } catch { std.sys.IoError { .. } => [] }
+    for e in entries {
+        if !is_pid(e.name) { continue }
+        let dir = "${r}/${e.name}"
+        // A process may end between the listing and the reading: it is then left out.
+        let .Some(st) = parse_stat(read(mut s.buf, "${dir}/stat")) else { continue }
+        let pid = num(e.name)
+        let old = s.known.remove(pid)
+        let ticks: u64 = 0
+        let user = ""
+        let command = ""
+        let reuse = false
+        if old is .Some(k) {
+            if k.start == st.start {
+                ticks = less(st.ticks, k.ticks)
+                if k.name == st.name {
+                    user = k.user.clone()
+                    command = k.command.clone()
+                    reuse = true
+                }
+            }
+        }
+        if !reuse {
+            let uid = field(read(mut s.buf, "${dir}/status"), "Uid:") ?? 0
+            user = s.users.get_cloned(uid) ?? "${uid}"
+            let _ = read(mut s.buf, "${dir}/cmdline")
+            command = clean(s.buf.view_of())
+            if command.is_empty() { command = clean(std.bytes.of_str(st.name)) }
+        }
+        // Against the kernel's own count of time where there is one, else against the clock.
+        let cpu = if first { 0 }
+            else if span > 0 { ticks * n_cores * 1000 / span }
+            else if elapsed > 1_000_000 { ticks * 1_000_000 / TICKS_PER_SECOND / (elapsed / 1_000_000) }
+            else { 0 }
+        let rss = st.rss_pages * s.page_kib
+        if st.state == 'R' { out.running += 1 }
+        out.threads += st.threads
+        known.insert(pid, Known { start: st.start, ticks: st.ticks, name: st.name.clone(), user: user.clone(), command: command.clone() })
+        out.procs.push(Proc {
+            pid, ppid: st.ppid, user, state: st.state, priority: st.priority, nice: st.nice,
+            threads: st.threads, ticks: st.ticks, start: st.start, virt: st.virt, rss,
+            cpu, mem: per_mille(rss, out.memory.total), name: clean(std.bytes.of_str(st.name)), command, kernel: st.kernel,
+        })
+    }
+    s.known = known
+    s.cpus = cpus
+    s.net = net
+    s.disk = disk
+    s.at = now
+    out
+}
+
+/// Whether `pid` is still the process that started at `start`: numbers are used again.
+pub fn Sampler.same(mut s: Sampler, pid: u64, start: u64) -> bool needs { std.sys.Fs } {
+    if parse_stat(read(mut s.buf, "${s.root}/proc/${pid}/stat")) is .Some(st) { st.start == start } else { false }
+}
