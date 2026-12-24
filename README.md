@@ -74,6 +74,18 @@ The function keys of `htop` for these actions work as well: F1, F3 to F10.
     --demo              show an invented machine
 ```
 
+## How much it uses
+
+Processor (of one core) and memory (resident), both refreshing every second. Mean of three short runs on each machine, 24 December 2026.
+
+| Linux server | Processor, htop | Processor, blood-htop | Memory, htop | Memory, blood-htop |
+|---|---|---|---|---|
+| 918 processes, htop 3.4.1 | 14.5% | 2.1% | 11.1 MB | 4.8 MB |
+| second server, htop 3.4.1 | 9.7% | 2.9% | 5.5 MB | 3.0 MB |
+| third server, htop 3.2.2 | 5.5% | 0.9% | 6.9 MB | 3.3 MB |
+
+blood-htop has fewer features than htop, and this explains part of the difference. With threads hidden, htop still used about 4 to 6 times more processor. With the blood running it draws all the time and uses more.
+
 ## Good to know
 
 - 100% in the CPU% column is one processor in full use.
