@@ -1,7 +1,7 @@
 /// `htop`: an interactive process viewer.
 namespace htop
 
-const VERSION: str = "0.1.0"
+const VERSION: str = "0.1.1"
 
 const USAGE: str = """
 htop, an interactive process viewer written in Blood

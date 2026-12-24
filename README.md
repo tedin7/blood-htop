@@ -67,7 +67,7 @@ The function keys of `htop` for these actions work as well: F1, F3 to F10.
 - Before a signal or a priority change, the program checks that the PID still belongs to the same process.
 - With `--root` or `--demo`, processes can be looked at but not changed.
 - Control characters in command lines are removed before they reach the terminal.
-- Where the system hides its processor counters, as Android does, the CPU panel says so. The figures of each process still work.
+- Where the system hides its processor counters, as Android does, processor use comes from the idle clocks in `/sys` instead. They can lag for a moment, so these figures are a little less exact. Where those are missing too, the CPU panel says so; the figures of each process still work.
 
 ## What is missing
 

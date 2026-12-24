@@ -29,7 +29,7 @@ pub struct Snapshot {
     cores: Vec<u64> = []
     /// Whether the processor counters moved since the last reading.
     cpu_known: bool = false
-    /// They did not: the kernel hides them (Android, some containers).
+    /// They did not, and the idle clocks cannot be read either.
     cpu_hidden: bool = false
     memory: Memory = Memory {}
     load: Vec<str> = []
@@ -46,11 +46,20 @@ pub struct Snapshot {
 
 struct Known { start: u64, ticks: u64, name: str, user: str, command: str }
 
+/// How long each processor had slept, in microseconds, at the time `at`.
+struct Slept { at: u64, cores: Vec<u64> }
+
+/// The idle clocks move only when a processor wakes, so use is taken over at least this long.
+const SLEEP_WINDOW_NS: u64 = 1_000_000_000
+
 pub struct Sampler {
     root: str
     users: Map<u64, str>
     known: Map<u64, Known>
     cpus: Vec<Times>
+    slept: Vec<Slept>
+    /// The idle clocks of each processor, one for each depth of sleep.
+    clocks: Vec<Vec<str>>
     net: Flow
     disk: Flow
     at: u64
@@ -87,6 +96,50 @@ fn find_temperature(root: str, mut buf: std.bytes.Bytes) -> str needs { std.sys.
     ""
 }
 
+/// The idle clocks under `/sys`, by processor. Android leaves them open when it hides `/proc/stat`.
+fn find_clocks(root: str) -> Vec<Vec<str>> needs { std.sys.Fs } {
+    let out: Vec<Vec<str>> = []
+    loop (i: u64 = 0) {
+        let dir = "${root}/sys/devices/system/cpu/cpu${i}/cpuidle"
+        let entries = try { std.sys.Fs.list(dir)? } catch { std.sys.IoError { .. } => [] }
+        let files: Vec<str> = []
+        for e in entries {
+            if e.name.starts_with("state") { files.push("${dir}/${e.name}/time") }
+        }
+        if files.is_empty() { return out }
+        out.push(files)
+        continue(i + 1)
+    }
+}
+
+/// Use of each processor from the time it did not sleep. Empty when that cannot be known.
+fn Sampler.awake(mut s: Sampler, now: u64) -> Vec<u64> needs { std.sys.Fs } {
+    let cores: Vec<u64> = []
+    for files in s.clocks {
+        let sum: u64 = 0
+        for f in files { sum += num(read(mut s.buf, f).trim()) }
+        cores.push(sum)
+    }
+    // The oldest reading kept is the newest one that is old enough.
+    let skip: u64 = 0
+    while skip + 1 < s.slept.len() && less(now, s.slept[skip + 1].at) >= SLEEP_WINDOW_NS { skip += 1 }
+    if skip > 0 { s.slept = s.slept.slice(skip, s.slept.len()) }
+    let out: Vec<u64> = []
+    let moved = false
+    if s.slept.len() > 0 {
+        let us = less(now, s.slept[0].at) / 1000
+        for i in 0..cores.len() {
+            let idle = less(cores[i], s.slept[0].cores[i])
+            if idle > 0 { moved = true }
+            // A processor that is switched off does not sleep and does not work.
+            let off = read(mut s.buf, "${s.root}/sys/devices/system/cpu/cpu${i}/online").trim() == "0"
+            out.push(if off { 0 } else { per_mille(less(us, idle), us) })
+        }
+    }
+    s.slept.push(Slept { at: now, cores })
+    if moved { out } else { [] }
+}
+
 /// `root` is empty for this machine, or a folder that holds the `proc`, `sys` and `etc` of another.
 pub fn Sampler.new(root: str) -> Sampler needs { std.sys.Fs } {
     let buf = std.bytes.Bytes.with_capacity(16384)
@@ -94,7 +147,7 @@ pub fn Sampler.new(root: str) -> Sampler needs { std.sys.Fs } {
     let page = field(read(mut buf, "${root}/proc/self/smaps"), "KernelPageSize:") ?? 4
     let temperature_file = find_temperature(root, mut buf)
     Sampler {
-        root: root.clone(), users, known: Map.new(), cpus: [], net: Flow {}, disk: Flow {}, at: 0,
+        root: root.clone(), users, known: Map.new(), cpus: [], slept: [], clocks: find_clocks(root), net: Flow {}, disk: Flow {}, at: 0,
         page_kib: if page == 0 { 4 } else { page }, temperature_file, buf,
     }
 }
@@ -122,7 +175,21 @@ pub fn Sampler.take(mut s: Sampler, now: u64) -> Snapshot needs { std.sys.Fs } {
         if i == 0 { out.cpu = use_now; span = total } else { out.cores.push(use_now) }
     }
     out.cpu_known = span > 0
-    out.cpu_hidden = !first && span == 0
+    if span > 0 && !first {
+        s.slept.clear()
+    } else {
+        let awake = s.awake(now)
+        if !first {
+            out.cpu_known = awake.len() > 0
+            out.cpu_hidden = !out.cpu_known
+            if out.cpu_known {
+                let sum: u64 = 0
+                for a in awake { sum += a }
+                out.cpu = sum / awake.len()
+                out.cores = awake
+            }
+        }
+    }
     let n_cores = std.num.max<u64>(out.cores.len(), 1)
 
     out.memory = parse_memory(read(mut s.buf, "${r}/meminfo"))

@@ -245,6 +245,32 @@ test "readings: rates, a number used again, a process that ends" {
     }
 }
 
+test "hidden counters: use comes from the idle clocks" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/m/proc")?
+        save("/m/proc/stat", "cpu 5 0 0 5\ncpu0 5 0 0 5\ncpu1 0 0 0 5\n")?
+        let cpu = "/m/sys/devices/system/cpu"
+        for d in ["cpu0/cpuidle/state0", "cpu0/cpuidle/state1", "cpu1/cpuidle/state0"] { std.sys.Fs.make_dir_all("${cpu}/${d}")? }
+        save("${cpu}/cpu0/cpuidle/state0/time", "1000\n")?
+        save("${cpu}/cpu0/cpuidle/state1/time", "9000\n")?
+        save("${cpu}/cpu1/cpuidle/state0/time", "500\n")?
+        let m = Sampler.new("/m")
+        let _ = m.take(1_000_000_000)
+        // In two seconds the first slept 0.5 + 1 s, the second never.
+        save("${cpu}/cpu0/cpuidle/state0/time", "501000\n")?
+        save("${cpu}/cpu0/cpuidle/state1/time", "1009000\n")?
+        let a = m.take(3_000_000_000)
+        assert a.cpu_known && !a.cpu_hidden
+        assert a.cores.len() == 2 && a.cores[0] == 250 && a.cores[1] == 1000
+        assert a.cpu == 625
+        // A late clock gives more sleep than time: that is no use, not a trap. The second is off.
+        save("${cpu}/cpu0/cpuidle/state1/time", "9009000\n")?
+        save("${cpu}/cpu1/online", "0\n")?
+        let b = m.take(4_500_000_000)
+        assert b.cpu_known && b.cores[0] == 0 && b.cores[1] == 0
+    }
+}
+
 test "options" {
     let o = parse_options(["-d", "2", "--tree", "-s", "MEM", "-u", "root", "--once", "100x30", "--demo"])?
     assert o.delay_ms == 2000 && o.tree && o.sort == .Mem && o.user == "root" && o.once && o.cols == 100 && o.rows == 30 && o.demo
