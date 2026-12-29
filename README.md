@@ -1,5 +1,7 @@
 # blood-htop
 
+[![BloodPkg](https://bloodpkg.org/badge/tedin7/blood-htop.svg)](https://bloodpkg.org/pkg/tedin7/blood-htop/)
+
 An interactive process viewer for Linux, in the spirit of `htop`, written in [Blood](https://github.com/anomalyco/blood).
 
 ![The main screen, with an invented machine](docs/htop.png)
