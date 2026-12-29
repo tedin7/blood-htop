@@ -1,6 +1,6 @@
-# blood-htop
+# polso
 
-[![BloodPkg](https://bloodpkg.org/badge/tedin7/blood-htop.svg)](https://bloodpkg.org/pkg/tedin7/blood-htop/)
+[![BloodPkg](https://bloodpkg.org/badge/tedin7/polso.svg)](https://bloodpkg.org/pkg/tedin7/polso/)
 
 An interactive process viewer for Linux, in the spirit of `htop`, written in [Blood](https://github.com/anomalyco/blood).
 
@@ -28,8 +28,8 @@ An interactive process viewer for Linux, in the spirit of `htop`, written in [Bl
 You need Blood 0.0.19 and Clang 16 or later.
 
 ```sh
-git clone https://github.com/tedin7/blood-htop
-cd blood-htop
+git clone https://github.com/tedin7/polso
+cd polso
 blood pkg fetch
 blood build htop.main --release -o ./htop
 ./htop
@@ -80,13 +80,13 @@ The function keys of `htop` for these actions work as well: F1, F3 to F10.
 
 Processor (of one core) and memory (resident), both refreshing every second. Mean of three runs of one minute for each program, in turn, on each machine, 24 December 2026.
 
-| Linux server | Processor, htop | Processor, blood-htop | Memory, htop | Memory, blood-htop |
+| Linux server | Processor, htop | Processor, polso | Memory, htop | Memory, polso |
 |---|---|---|---|---|
 | about 800 processes, htop 3.4.1 | 10.9% | 1.6% | 10.0 MB | 4.1 MB |
 | about 290 processes, htop 3.4.1 | 9.9% | 3.4% | 5.4 MB | 3.0 MB |
 | about 450 processes, htop 3.2.2 | 5.1% | 0.7% | 6.6 MB | 3.3 MB |
 
-blood-htop has fewer features than htop, and this explains part of the difference. In a shorter check with threads hidden, htop still used about 4 to 6 times more processor. With the blood running it draws all the time and uses more.
+polso has fewer features than htop, and this explains part of the difference. In a shorter check with threads hidden, htop still used about 4 to 6 times more processor. With the blood running it draws all the time and uses more.
 
 ## Good to know
 
