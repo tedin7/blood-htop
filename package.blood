@@ -5,6 +5,7 @@ Package {
     entry: "htop.main"
     deps: [
         Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true },
+        Dep { name: "ui.tokens", source: .Blood },
     ]
     ffi: Ffi { symbols: ["setpriority", "sysinfo"] }
 }
