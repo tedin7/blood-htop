@@ -7,6 +7,15 @@
 
 [Live Site](https://tedin7.github.io/polso/) · [Roadmap](docs/ROADMAP.md) · [Join with an agent](JOIN.md) · [Contributing](CONTRIBUTING.md) · [Skill](skills/polso/SKILL.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [llms.txt](llms.txt)
 
+<p align="center">
+  <a href="https://tedin7.github.io/polso/">
+    <picture>
+      <source srcset="site/demo.webp" type="image/webp">
+      <img src="site/headline.png" width="800" alt="polso live demo preview">
+    </picture>
+  </a>
+</p>
+
 An interactive process viewer for Linux, in the spirit of `htop`, written in [Blood](https://github.com/anomalyco/blood).
 
 ## You need | You write
