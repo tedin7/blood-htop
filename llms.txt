@@ -1,0 +1,48 @@
+# polso
+
+> Interactive Linux process viewer in the spirit of `htop`, written in Blood (`~3–4 MB` RSS, zero network, zero file writes).
+
+## Package
+
+- Repo: https://github.com/tedin7/polso
+- Package name: `htop` (`v0.3.1`)
+- Entry point: `htop.main`
+- Dependencies: `terminal` (`caps: [.Env]`, `allow_ffi: true`), `ui.tokens` (official Blood packages)
+- FFI symbols: `setpriority`, `sysinfo` (plus `kill` via runtime/host)
+- License: MIT
+- Toolchain: Blood `0.0.28`
+
+## Build & Run
+
+```sh
+git clone https://github.com/tedin7/polso
+cd polso
+blood pkg fetch
+blood build htop.main --release -o ./htop
+./htop --demo
+```
+
+## Key Modules
+
+- `src/parse.blood`: pure `/proc` and `/sys` parsers (`parse_cpus`, `parse_memory`, `parse_stat`, `field`, `per_mille`)
+- `src/sample.blood`: `Sampler`, `Proc`, `Snapshot` (`--root DIR` supported)
+- `src/model.blood`: `State`, `Sort`, `Mode`, `Todo`, `compare`, `State.arrange`, `State.update`
+- `src/draw.blood`: `Palette`, `draw`, formatting helpers (`tenths`, `size`, `cpu_time`, `uptime`)
+- `src/drip.blood`: `Drip` blood animation
+- `src/demo.blood`: `demo(t)` synthetic snapshot
+- `src/main.blood`: CLI options and interactive loop
+
+## Development
+
+```sh
+blood check --all-errors
+blood lint
+BLOOD_NO_VERDICT_CACHE=1 blood test
+```
+
+## Docs
+
+- [JOIN.md](JOIN.md): coding-agent onboarding and contributor workflow
+- [docs/ROADMAP.md](docs/ROADMAP.md): current features and missing `htop` parity milestones
+- [CONTRIBUTING.md](CONTRIBUTING.md): contribution guidelines and PR checklist
+- [README.md](README.md): screenshots, keybindings, options, and benchmarks

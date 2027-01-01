@@ -1,6 +1,9 @@
 # polso
 
+[![CI](https://github.com/tedin7/polso/actions/workflows/ci.yml/badge.svg)](https://github.com/tedin7/polso/actions/workflows/ci.yml)
 [![BloodPkg](https://bloodpkg.org/badge/tedin7/polso.svg)](https://bloodpkg.org/pkg/tedin7/polso/)
+
+[Roadmap](docs/ROADMAP.md) · [Join with an agent](JOIN.md) · [Contributing](CONTRIBUTING.md) · [llms.txt](llms.txt)
 
 An interactive process viewer for Linux, in the spirit of `htop`, written in [Blood](https://github.com/anomalyco/blood).
 
