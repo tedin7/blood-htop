@@ -1,11 +1,33 @@
+[![polso — Heartbeat Linux process viewer in pure Blood](site/headline.png)](https://tedin7.github.io/polso/)
+
 # polso
 
 [![CI](https://github.com/tedin7/polso/actions/workflows/ci.yml/badge.svg)](https://github.com/tedin7/polso/actions/workflows/ci.yml)
 [![BloodPkg](https://bloodpkg.org/badge/tedin7/polso.svg)](https://bloodpkg.org/pkg/tedin7/polso/)
 
-[Roadmap](docs/ROADMAP.md) · [Join with an agent](JOIN.md) · [Contributing](CONTRIBUTING.md) · [llms.txt](llms.txt)
+[Live Site](https://tedin7.github.io/polso/) · [Roadmap](docs/ROADMAP.md) · [Join with an agent](JOIN.md) · [Contributing](CONTRIBUTING.md) · [Skill](skills/polso/SKILL.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [llms.txt](llms.txt)
 
 An interactive process viewer for Linux, in the spirit of `htop`, written in [Blood](https://github.com/anomalyco/blood).
+
+## You need | You write
+
+| You need | You write |
+|---|---|
+| Interactive monitor (auto light/dark) | `./htop` |
+| Invented machine demo | `./htop --demo` |
+| Start in tree view filtered to Blood | `./htop --tree --filter blood` |
+| Render one static frame | `./htop --demo --once 100x30` |
+| Inspect a `/proc` fixture safely | `./htop --root ./fixtures/android` |
+
+### Agent Skill & Help Build It
+
+```sh
+npx skills add tedin7/polso
+```
+
+```text
+Clone https://github.com/tedin7/polso, read JOIN.md, docs/ROADMAP.md, and llms.txt, pick an open good first issue, implement a minimal well-tested fix, run blood check --all-errors && blood lint && BLOOD_NO_VERDICT_CACHE=1 blood test, and open a PR.
+```
 
 ![The main screen, with an invented machine](docs/htop.png)
 
